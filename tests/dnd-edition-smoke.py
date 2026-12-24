@@ -70,7 +70,8 @@ assert agents["dnd-narrator"]["mode"] == "primary"
 assert {"action": "dnd_watch", "resource": "*", "effect": "allow"} in agents["dnd-narrator"]["permissions"]
 assert all(not any(rule["action"] == "dnd_watch" for rule in agents[name]["permissions"]) for name in expected_agents if name != "dnd-narrator")
 skill_rules = {(item["resource"], item["effect"]) for item in agents["dnd-narrator"]["permissions"] if item["action"] == "skill"}
-assert skill_rules == {("odm-dm-policy", "allow"), ("odm-narrator", "allow"), ("dnd-*", "allow")}
+# yolo-dm holds the YOLO rules the prompt only points to, so the agent must be able to load it.
+assert skill_rules == {("odm-dm-policy", "allow"), ("odm-narrator", "allow"), ("yolo-dm", "allow"), ("dnd-*", "allow")}
 for name in ("dnd-memory", "dnd-reader"):
     allowed = {item["action"] for item in agents[name]["permissions"] if item["effect"] == "allow"}
     assert allowed == {f"dnd_knowledge_{action}" for action in ("search", "get", "sources", "status")}
