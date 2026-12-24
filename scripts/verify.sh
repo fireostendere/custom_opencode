@@ -589,7 +589,7 @@ for agent_id in ("dnd-narrator", "dnd-narrator-high", "dnd-narrator-max", "dnd-p
 if (agents.get("dnd-narrator") or {}).get("mode") != "primary":
     bad.append("dnd-narrator must be selectable as a primary agent")
 skill_rules = {(rule.get("resource"), rule.get("effect")) for rule in (agents.get("dnd-narrator") or {}).get("permissions", []) if rule.get("action") == "skill"}
-if skill_rules != {("odm-dm-policy", "allow"), ("odm-narrator", "allow"), ("dnd-*", "allow")}:
+if skill_rules != {("odm-dm-policy", "allow"), ("odm-narrator", "allow"), ("yolo-dm", "allow"), ("dnd-*", "allow")}:
     bad.append("dnd-narrator must allow only the bounded game skill families")
 fast_rules = (agents.get("fast-reader") or {}).get("permissions", [])
 if not any(rule.get("action") == "kb_knowledge_search" and rule.get("effect") == "allow" for rule in fast_rules):
