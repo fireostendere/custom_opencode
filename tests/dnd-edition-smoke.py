@@ -90,6 +90,11 @@ for phrase in ('«Да, и…» вместо «нет, потому что»', '
 for phrase in ('право на попытку, а не успех', 'не дополнительный эффект сверх разрешённого',
                'Молчание не считается согласием', 'Пост без всратого эмодзи в заголовке — брак'):
     assert phrase not in prompt, f'stifling wording is back: {phrase}'
+for phrase in ('крупный план', 'восемь-двенадцать фраз', 'тайны плана не названы даже намёком'):
+    assert phrase in prompt, f'cinematic contract missing: {phrase}'
+# yolo-dm is the only full text; a second copy here drifts, and the model obeys the stricter one.
+yolo = prompt.split('## Стол по умолчанию: YOLO', 1)[1].split('\n### ', 1)[0]
+assert len(yolo) < 2600, f'YOLO section grew to {len(yolo)} characters: put the rule in yolo-dm'
 teamwork = prompt.split('### Герой и другой герой', 1)[1].split('\n### ', 1)[0]
 for phrase in ('Сопротивляешься?', 'шёпот и ожидание ради этого не нужны',
                'Молчит и в следующем раунде — не сопротивлялся', 'не автоматический отказ', '`contest`'):
