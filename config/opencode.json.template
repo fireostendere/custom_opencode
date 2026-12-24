@@ -1801,6 +1801,11 @@
         },
         {
           "action": "skill",
+          "resource": "yolo-dm",
+          "effect": "allow"
+        },
+        {
+          "action": "skill",
           "resource": "dnd-*",
           "effect": "allow"
         },
