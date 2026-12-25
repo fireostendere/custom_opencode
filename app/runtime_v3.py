@@ -1576,20 +1576,14 @@ class DynamicContextManager:
         ):
             error = None
             uncertain = False
-            for endpoint in (
-                f"/api/session/{quote(sid,safe='')}/compact",
-                f"/api/session/{quote(sid,safe='')}/summarize",
-            ):
-                try:
-                    features._backend_request_json("POST", endpoint, {}, timeout=12.0)
-                    triggered = True
-                    break
-                except Exception as exc:
-                    error = f"{type(exc).__name__}: {exc}"[:500]
-                    # Only a definitive unsupported endpoint permits another POST.
-                    if getattr(exc, "status", None) not in (404, 405):
-                        uncertain = isinstance(exc, (TimeoutError, URLError))
-                        break
+            try:
+                features._backend_request_json(
+                    "POST", f"/api/session/{quote(sid,safe='')}/compact", {}, timeout=12.0
+                )
+                triggered = True
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"[:500]
+                uncertain = isinstance(exc, (TimeoutError, URLError))
             if triggered or uncertain:
                 state.update(
                     completedCount=completed_count,

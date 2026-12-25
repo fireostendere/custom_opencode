@@ -88,8 +88,8 @@ fake_cli() {
   printf '#!/usr/bin/env bash\n[[ "${1:-}" == --version ]] && { echo "opencode v%s"; exit 0; }\necho %s\n' "$1" "$2" >"$3"
   chmod +x "$3"
 }
-fake_cli 2.3.0 npm "$FORK_TMP/npm-original"
-fake_cli 2.3.0 fork "$FORK_TMP/fork-2.3.0"
+fake_cli 2.6.7 npm "$FORK_TMP/npm-original"
+fake_cli 2.6.7 fork "$FORK_TMP/fork-2.6.7"
 fake_cli 2.2.0 fork-new "$FORK_TMP/fork-2.2.0"
 cp -p "$FORK_TMP/npm-original" "$FORK_TMP/cli/bin/opencode.exe"
 ln -s "$FORK_TMP/cli/bin/opencode.exe" "$FORK_TMP/path/opencode2"
@@ -100,7 +100,7 @@ chmod +x "$FORK_TMP/path/node"
 FORK_BLOCK=$(sed -n '/^# A locally built OpenCode fork/,/^# Read a package.json/p' "$ROOT/scripts/install.sh")
 [[ -n "$FORK_BLOCK" ]] || { echo "installer has no OpenCode fork block" >&2; exit 1; }
 install_fork() {
-  env PATH="$FORK_TMP/path:$PATH" OPENCODE_CLI_VERSION=2.3.0 OPENCODE_CLI_BINARY="${1-}" \
+  env PATH="$FORK_TMP/path:$PATH" OPENCODE_CLI_VERSION=2.6.7 OPENCODE_CLI_BINARY="${1-}" \
     bash -euc "$FORK_BLOCK" 2>"$FORK_TMP/stderr"
 }
 cli() { PATH="$FORK_TMP/path:$PATH" opencode2; }
@@ -108,10 +108,10 @@ cli() { PATH="$FORK_TMP/path:$PATH" opencode2; }
 install_fork "$FORK_TMP/fork-2.2.0"
 [[ $(cli) == npm ]] || { echo "a fork of another version replaced the pinned CLI" >&2; exit 1; }
 grep -q 'keeping the npm build' "$FORK_TMP/stderr" || { echo "version mismatch was not reported" >&2; exit 1; }
-install_fork "$FORK_TMP/fork-2.3.0"
+install_fork "$FORK_TMP/fork-2.6.7"
 [[ $(cli) == fork ]] || { echo "the fork build was not installed" >&2; exit 1; }
 touch -d @1000 "$FORK_TMP/cli/bin/opencode.exe"
-install_fork "$FORK_TMP/fork-2.3.0"
+install_fork "$FORK_TMP/fork-2.6.7"
 [[ $(stat -c %Y "$FORK_TMP/cli/bin/opencode.exe") == 1000 ]] || { echo "repeat install rewrote the fork" >&2; exit 1; }
 install_fork ""
 [[ $(cli) == npm ]] || { echo "unsetting the fork did not restore the npm build" >&2; exit 1; }
@@ -192,7 +192,7 @@ cat >"$FAKE_BIN/opencode2" <<'EOF'
 set -euo pipefail
 printf 'opencode2 %s\n' "$*" >>"${CUSTOM_OPENCODE_REGRESSION_LOG:?}"
 if [[ "${1:-}" == "--version" ]]; then
-  printf 'opencode v2.3.0\n'
+  printf 'opencode v2.6.7\n'
   printf 'runtime-env WSL_DISTRO_NAME=%s DISPLAY=%s WAYLAND_DISPLAY=%s WAYLAND_SOCKET=%s\n' \
     "${WSL_DISTRO_NAME-}" "${DISPLAY-}" "${WAYLAND_DISPLAY-}" "${WAYLAND_SOCKET-}" \
     >>"${CUSTOM_OPENCODE_REGRESSION_LOG:?}"
@@ -210,12 +210,14 @@ chmod +x "$FAKE_BIN/opencode2"
 # Seed files left by older TUI revisions. A fresh install/update must remove
 # renamed top-level copies instead of allowing the loader to discover both.
 mkdir -p "$HOME_DIR/.config/opencode/plugins/tui/lib"
+printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/lib/config-receipt.js"
 printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/limits-header.js"
 printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/limits-header.jsx"
 printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/limits-panels.js"
 printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/model-selector.js"
 printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/limits-helper.js"
 printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/lib/clipboard.js"
+printf 'stale\n' >"$HOME_DIR/.config/opencode/plugins/tui/lib/compaction-recovery.js"
 
 # Managed secrets left by an older install must be removed when now empty or
 # placeholders, while unrelated service settings stay intact.

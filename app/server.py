@@ -1114,7 +1114,7 @@ HUMAN_ONLY_ROUTES = frozenset({
     "/client-task-sandbox.json",
     "/client-worktree-merge.json",
 })
-HUMAN_ONLY_API_ROOTS = frozenset({"auth", "config", "mcp", "provider"})
+HUMAN_ONLY_API_ROOTS = frozenset({"auth", "config", "credential", "integration", "mcp", "provider"})
 HUMAN_ONLY_API_SEGMENTS = frozenset({"command", "permission", "permissions"})
 
 
@@ -1271,6 +1271,8 @@ class Handler(BaseHTTPRequestHandler):
         if lowered in HUMAN_ONLY_ROUTES:
             return True
         parts = lowered.split("/")
+        if parts[1:3] == ["api", "experimental"]:
+            del parts[2]  # V2 writes config and MCP servers under /api/experimental/.
         if len(parts) > 2 and parts[1] == "api" and (
             parts[2] in HUMAN_ONLY_API_ROOTS or any(part in HUMAN_ONLY_API_SEGMENTS for part in parts[2:])
         ):

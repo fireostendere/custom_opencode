@@ -40,7 +40,7 @@ Bypass никогда не подтверждает действия, котор
 
 - ответы на permission-запросы (`/api/session/:id/permission/:id/reply`, legacy `/permissions/:id`, `/client-remote-action.json`) и budget-approval формы;
 - `/client-project-settings.json` (permission rules), `/client-git-revert.json`, `/client-task-sandbox.json`, `/client-worktree-merge.json`;
-- `/client-provider-config.json` и изменяющие запросы к `/api/config`, `/api/mcp`, `/api/provider`, `/api/auth`, `/api/session/:id/command`.
+- `/client-provider-config.json` и изменяющие запросы к `/api/config`, `/api/mcp` (и к ним же под `/api/experimental/`), `/api/provider`, `/api/auth`, `/api/credential`, `/api/integration`, `/api/session/:id/command`.
 
 Такие запросы по bypass получают `401` с пояснением; web UI открывает страницу входа (она не перенаправляет обратно, пока есть только bypass без cookie), после входа пользователь возвращается в тот же диалог. `/auth/session` возвращает `localBypass` и `human` (есть ли настоящая login-сессия).
 

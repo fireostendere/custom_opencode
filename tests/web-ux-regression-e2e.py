@@ -130,7 +130,7 @@ def serve(world: World) -> str:
             if path == "/api/session":
                 rows = sorted(world.sessions.values(), key=lambda row: -row["time"]["updated"])
                 return self.send_json({"data": rows, "cursor": {"next": None}})
-            if path in ("/api/session/active", "/api/session/status"):
+            if path == "/api/session/active":
                 return self.send_json({"data": world.active})
             if len(parts) == 4 and path.startswith("/api/session/"):
                 session = world.sessions.get(parts[3])

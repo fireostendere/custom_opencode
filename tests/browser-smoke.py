@@ -60,8 +60,6 @@ def attach_listeners(page, tag: str) -> None:
         path = urlsplit(url).path
         if status == 401 and path == "/auth/session":
             return True  # The login page probes the unauthenticated state first.
-        if status in (404, 405) and (path in ("/api/form/request", "/api/question") or path.endswith("/children")):
-            return True  # Optional V2 compatibility routes are capability-probed.
         return False
 
     def on_console(msg):

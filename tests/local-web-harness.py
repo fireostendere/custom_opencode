@@ -219,10 +219,6 @@ def reset_fixture_state() -> None:
     state.form_reply = None
     state.form_cancelled = False
     state.form_reply_delay = False
-    state.question_pending = True
-    state.question_reply = None
-    state.question_rejected = False
-    state.question_event_sent = False
     state.session_reads = 0
     state.context_reads = 0
     state.message_requests = []

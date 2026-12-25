@@ -87,7 +87,7 @@ def main():
                 time.sleep(.3)
             assert seen.count('connected') >= 2 and 'failed' in seen, seen
             assert int(counter.read_text()) == 2
-            request('POST','/api/mcp/flaky/disconnect'+query)
+            request('POST','/api/experimental/mcp/flaky/disconnect'+query)
             time.sleep(5)
             rows = {row['name']:row['status']['status'] for row in request('GET','/api/mcp'+query)}
             assert rows['flaky'] == 'disabled' and int(counter.read_text()) == 2, rows

@@ -1182,7 +1182,7 @@ function renderGitDialog(){
   $('gitDiff').innerHTML=state.git.diffs.map((diff)=>{const path=diff.file||diff.path||diff.name||'diff';let text=diff.patch||diff.diff;if(!text&&('before'in diff||'after'in diff))text=`--- before\n${diff.before||''}\n+++ after\n${diff.after||''}`;if(!text)text=clipped(diff,12000);const html=escapeHtml(text).split('\n').map((line)=>`<span class="${line.startsWith('+')&&!line.startsWith('+++')?'diff-add':line.startsWith('-')&&!line.startsWith('---')?'diff-del':''}">${line}</span>`).join('\n');return `<div class="code-block"><div class="code-head">${escapeHtml(path)}</div><pre>${html}</pre></div>`}).join('')
   document.querySelectorAll('[data-file-index]').forEach((b)=>b.addEventListener('click',()=>openFileByIndex(Number(b.dataset.fileIndex))))
 }
-async function openFileByIndex(index){const file=state.git.files[index];if(!file||!state.selected)return;const path=file.path||file.file||file.name;if(!path)return;try{const value=await api.getFileContent(directory(state.selected),path);$('fileTitle').textContent=path;$('fileContent').textContent=typeof value==='string'?value:value?.content||JSON.stringify(value,null,2);$('fileDialog').showModal()}catch(e){toast(`Файл: ${e.message}`)}}
+async function openFileByIndex(index){const file=state.git.files[index];if(!file||!state.selected)return;const path=file.path||file.file||file.name;if(!path)return;try{$('fileContent').textContent=await api.getFileContent(directory(state.selected),path);$('fileTitle').textContent=path;$('fileDialog').showModal()}catch(e){toast(`Файл: ${e.message}`)}}
 
 // One read per file, shared by the native and managed send paths. Only pending
 // reads live in this map; their promises never resolve to the large data URL.

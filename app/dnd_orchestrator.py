@@ -6,7 +6,7 @@ rules, mutations, visibility and persistence.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os

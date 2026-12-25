@@ -18,6 +18,13 @@ from runtime_lease import WorkerLease
 from repo_services import ArtifactStore
 
 
+def form_row(path, state):
+    """GET /form/:id as V2 serves it: the state sits inside the form, there is no /state route."""
+    parts = path.split("/")
+    assert len(parts) == 6 and parts[4] == "form", path
+    return {"data": {"id": parts[5], "state": state if "status" in state else state[parts[5]]}}
+
+
 class LedgerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -247,7 +254,7 @@ class LedgerTests(unittest.TestCase):
                         row = db.execute("SELECT form_id,state FROM budget_approvals WHERE form_id=?", (fid,)).fetchone()
                     assert tuple(row) == (fid, "posting"), row
                     self.states[fid]={"status":"pending"}; return {"data":{"id":fid,"sessionID":"root"}}
-                return {"data": self.states[path.split("/")[-2]]}
+                return form_row(path, self.states)
         self_outer = self
         forms = Forms()
         for n in range(3): self.ledger.reserve("root", f"full{n}", output_limit=100)
@@ -279,7 +286,7 @@ class LedgerTests(unittest.TestCase):
                     self.posts += 1
                     self.payloads.append(payload)
                     return {"data": {"id": payload["id"], "sessionID": "root"}}
-                return {"data": {"status": "pending"}}
+                return form_row(path, {"status": "pending"})
         forms = Forms()
         proposal = {"increment": {"calls": 3, "toolAttempts": 3, "outputTokens": 1000, "seconds": 60}, "revision": 1}
         with ThreadPoolExecutor(max_workers=12) as pool:
@@ -298,7 +305,7 @@ class LedgerTests(unittest.TestCase):
             def _data(self, value): return value.get("data", value)
             def _backend_request_json(self, method, path, payload=None, timeout=10):
                 if method == "POST": self.posts += 1; return {"data": {"id": payload["id"], "sessionID": "root"}}
-                self.gets += 1; return {"data": self.state}
+                self.gets += 1; return form_row(path, self.state)
         forms = Forms()
         before = self.ledger.snapshot("root")["limits"]["calls"]
         self.assertEqual(self.ledger.extension_status("root")["state"], "status")
@@ -324,7 +331,7 @@ class LedgerTests(unittest.TestCase):
                     self.posts += 1; fid = payload["id"]
                     self.states[fid] = {"status": "pending"}
                     return {"data": {"id": fid, "sessionID": "root"}}
-                return {"data": self.states[path.split("/")[-2]]}
+                return form_row(path, self.states)
         forms = Forms()
         self.ledger.extension_request(forms, "root", "automatic-one")
         forms.states[next(iter(forms.states))] = {"status": "answered", "answer": {"decision": "reject"}}
@@ -338,7 +345,7 @@ class LedgerTests(unittest.TestCase):
         class Forms:
             def _data(self, value): return value.get("data", value)
             def _backend_request_json(self, method, path, payload=None, timeout=10):
-                return {"data": {"id": payload["id"], "sessionID": "root"}} if method == "POST" else {"data": {"status": "pending"}}
+                return {"data": {"id": payload["id"], "sessionID": "root"}} if method == "POST" else form_row(path, {"status": "pending"})
         self.ledger.extension_request(Forms(), "root", "shared-request")
         self.ledger.bind(session_id="other", turn_id="other-turn", parent_id=None, directory=self.tmp.name, model_ref="provider/model")
         with self.assertRaises(PermissionError):
@@ -350,7 +357,7 @@ class LedgerTests(unittest.TestCase):
             def __init__(self): self.state = {"status": "pending"}
             def _data(self, value): return value.get("data", value)
             def _backend_request_json(self, method, path, payload=None, timeout=10):
-                return {"data": {"id": payload["id"], "sessionID": "root"}} if method == "POST" else {"data": self.state}
+                return {"data": {"id": payload["id"], "sessionID": "root"}} if method == "POST" else form_row(path, self.state)
         forms = Forms()
         with patch("execution_ledger.now_ms", return_value=1000):
             self.ledger.extension_request(forms, "root", "old-approval")
@@ -360,6 +367,21 @@ class LedgerTests(unittest.TestCase):
             result = self.ledger.extension_apply("root", "old-approval")
         self.assertFalse(result["granted"])
         self.assertEqual(result["state"], "expired")
+
+    def test_expired_pending_form_is_deleted_remotely(self):
+        from execution_ledger import APPROVAL_TTL_MS
+        calls = []
+        class Forms:
+            def _data(self, value): return (value or {}).get("data", value)
+            def _backend_request_json(self, method, path, payload=None, timeout=10):
+                calls.append((method, path))
+                if method == "DELETE": return None  # 204
+                return {"data": {"id": payload["id"], "sessionID": "root"}} if method == "POST" else form_row(path, {"status": "pending"})
+        with patch("execution_ledger.now_ms", return_value=1000):
+            form_id = self.ledger.extension_request(Forms(), "root", "slow-human")["formID"]
+        with patch("execution_ledger.now_ms", return_value=1000 + APPROVAL_TTL_MS + 1):
+            self.assertEqual(self.ledger.extension_check(Forms(), "root", "slow-human")["state"], "expired")
+        self.assertEqual(calls[-1], ("DELETE", f"/api/session/root/form/{form_id}"))
 
     def test_child_cannot_grant_stale_parent_root(self):
         self.bind("child")
@@ -374,7 +396,7 @@ class LedgerTests(unittest.TestCase):
             def __init__(self): self.state={"status":"answered","answer":{"decision":"reject"}}
             def _data(self, value): return value.get("data", value)
             def _backend_request_json(self, method, path, payload=None, timeout=10):
-                return {"data":{"id":payload["id"],"sessionID":"root"}} if method == "POST" else {"data":self.state}
+                return {"data":{"id":payload["id"],"sessionID":"root"}} if method == "POST" else form_row(path, self.state)
         forms=Forms()
         self.ledger.extension_request(forms,"root", "rejected")
         # Neither a caller-provided boolean nor an unrelated receipt is a grant.

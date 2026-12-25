@@ -148,7 +148,7 @@ def _connect_rag(directory: str) -> dict[str, Any]:
         try:
             plus._backend_request_json(
                 "POST",
-                _v2_workspace_target(f"/api/mcp/{quote(name, safe='')}/connect", directory),
+                _v2_workspace_target(f"/api/experimental/mcp/{quote(name, safe='')}/connect", directory),
                 None,
                 timeout=75.0,
             )

@@ -74,19 +74,7 @@ body = JSON.parse(calls.at(-1).options.body)
 if (body.text !== "start" || body.resume !== true || "delivery" in body)
   throw new Error("Idle prompt must resume a new drain")
 
-calls = []
-let attempt = 0
-globalThis.fetch = async (path, options = {}) => {
-  calls.push({ path, options })
-  attempt++
-  return attempt === 1 ? response(422, "unsupported shape") : response(200, { data: { ok: true } })
-}
-await api.sendPrompt({ id: "ses_compat" }, { text: "fallback", files: [], delivery: "steer" })
-body = JSON.parse(calls.at(-1).options.body)
-if (body.prompt?.text !== "fallback" || body.delivery !== "steer")
-  throw new Error("Compatibility prompt fallback regression")
-
-for (const status of [400, 422]) {
+for (const status of [400, 404, 422]) {
   calls = []
   globalThis.fetch = async (path, options = {}) => {
     calls.push({ path, options })
@@ -98,6 +86,11 @@ for (const status of [400, 422]) {
   )
   if (calls.length !== 1) throw new Error("Rejected prompt must not be retried with another shape")
 }
+
+calls = []
+globalThis.fetch = async (path) => { calls.push(path); return { ok:true, text:async () => '{"raw":1}' } }
+if (await api.getFileContent('/project', 'src/a b#1.json') !== '{"raw":1}' || !calls[0].startsWith('/api/fs/read/src/a%20b%231.json?'))
+  throw new Error('File viewer must show the raw bytes of /api/fs/read')
 
 calls = []
 globalThis.fetch = async (path) => {
@@ -561,7 +554,6 @@ if (
 )
   throw new Error("Native multiselect custom answer failed")
 const invalidIntegerRequest = {
-  transport: "form",
   questions: [{ key: "count", type: "integer", required: true, multiple: false, options: [] }],
 }
 const invalidInteger = forms.questionAnswers(invalidIntegerRequest, [
@@ -573,7 +565,6 @@ if (
 )
   throw new Error("Invalid integer answer must be rejected")
 const invalidBooleanRequest = {
-  transport: "form",
   questions: [{ key: "enabled", type: "boolean", required: true, multiple: false, options: [] }],
 }
 const invalidBoolean = forms.questionAnswers(invalidBooleanRequest, [
@@ -691,12 +682,10 @@ for (const marker of [
   "/client-queue.json",
   "/client-send.json",
   "/client-project-settings.json",
-  "/api/form/request",
-  "/api/question",
+  "/api/form${q",
   "questionAnswers",
   "data-question-custom",
   "Разрешать в проекте",
-  "/api/session/${encodeURIComponent(sessionID)}/children",
   "/client-git-revert.json",
   "/client-plan.json",
   "custom-opencode:session-selected",
@@ -842,15 +831,10 @@ for (const marker of [
 for (const marker of ["dialog.sheet-dragging{transition:none", "dialog.sheet-settling{transition:transform", "--sheet-drag"]) {
   if (!designSystem.includes(marker)) throw new Error(`Sheet swipe styling missing: ${marker}`)
 }
-if (advanced.includes("/api/question/request"))
-  throw new Error("Legacy question request endpoint must stay removed")
 for (const marker of [
-  "/api/form/request",
-  "/api/question",
-  "question.asked",
-  "question.v2.asked",
-  "question.replied",
-  "question.rejected",
+  "form.created",
+  "form.replied",
+  "form.cancelled",
   "custom-opencode:event",
 ]) {
   if (!advanced.includes(marker) && !appSource.includes(marker))
@@ -1078,7 +1062,6 @@ const runtimeServer = readFileSync(resolve(root, "app/server_runtime.py"), "utf8
 const service = readFileSync(resolve(root, "systemd/opencode-web-client.service"), "utf8")
 for (const marker of [
   "/client-send.json",
-  "prompt_async",
   "_send_with_project_context",
   "features._send_backend_prompt",
   "runtime.install(features)",

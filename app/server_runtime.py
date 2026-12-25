@@ -653,10 +653,7 @@ def _tool_signatures(features: Any, sid: str) -> list[str]:
 
 def _interrupt(features: Any, sid: str) -> None:
     q = quote(sid, safe="")
-    try:
-        features._backend_request_json("POST", f"/api/session/{q}/interrupt?resume=false", {}, timeout=10.0)
-    except Exception:
-        features._backend_request_json("POST", f"/api/session/{q}/abort", {}, timeout=10.0)
+    features._backend_request_json("POST", f"/api/session/{q}/interrupt?resume=false", {}, timeout=10.0)
 
 
 def _permission_pending(features: Any, task: dict[str, Any]) -> bool:
@@ -764,7 +761,6 @@ def _finish_async(features: Any, task: dict[str, Any]) -> None:
 
 
 def _after_completion(features: Any, task: dict, review: dict, verification: dict) -> None:
-    task_id = task["id"]
     profile = REGISTRY.profiles().get(str(task.get("profile")), REGISTRY.profiles()["direct"])
     if (
         task.get("kind") in {"prompt", "verification-fix"}

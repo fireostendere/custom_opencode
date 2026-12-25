@@ -30,10 +30,6 @@ class FixtureState:
     form_reply: dict[str, object] | None = None
     form_cancelled = False
     form_reply_delay = False
-    question_pending = True
-    question_reply: dict[str, object] | None = None
-    question_rejected = False
-    question_event_sent = False
     session_reads = 0
     context_reads = 0
     hold_fixture_messages = False
@@ -56,10 +52,6 @@ class FixtureState:
             cls.form_reply = None
             cls.form_cancelled = False
             cls.form_reply_delay = False
-            cls.question_pending = True
-            cls.question_reply = None
-            cls.question_rejected = False
-            cls.question_event_sent = False
             cls.session_reads = 0
             cls.context_reads = 0
             cls.hold_fixture_messages = False
@@ -209,7 +201,7 @@ class Backend(BaseHTTPRequestHandler):
             with FixtureState.lock:
                 created_sessions = list(FixtureState.created_sessions.values())
             self.send_json({"data": [*created_sessions, older, child, nested, session, other_child, other]})
-        elif path == "/api/session/active" or path == "/api/session/status":
+        elif path == "/api/session/active":
             with FixtureState.lock:
                 session_running = FixtureState.session_running
             statuses = {"ses_fixture": {"type": "busy" if session_running else "idle"}}
@@ -301,7 +293,7 @@ class Backend(BaseHTTPRequestHandler):
                     "metadata": {"command": "echo fixture"},
                 })
             self.send_json({"data": rows})
-        elif path == "/api/form/request":
+        elif path == "/api/form":
             with FixtureState.lock:
                 form_pending = FixtureState.form_pending
             rows = []
@@ -321,50 +313,8 @@ class Backend(BaseHTTPRequestHandler):
                     }],
                 })
             self.send_json({"location": {"directory": project}, "data": rows})
-        elif path == "/api/question":
-            with FixtureState.lock:
-                question_pending = FixtureState.question_pending
-            rows = []
-            if question_pending:
-                rows.append({
-                    "sessionID": "ses_fixture",
-                    "requestID": "question_fixture",
-                    "questions": [{
-                        "header": "Среда",
-                        "question": "Как продолжить fixture?",
-                        "multiple": False,
-                        "options": [
-                            {"label": "Использовать fixture", "description": "Проверка native question reply с длинным описанием для тестирования переполнения на мобильных устройствах"},
-                            {"label": "Альтернативный подход", "description": "Еще один вариант с подробным описанием, чтобы карточка вопроса переполняла экран мобильного устройства"},
-                            {"label": "Третий вариант", "description": "Дополнительное описание для третьего варианта, увеличивающее высоту карточки вопроса"},
-                            {"label": "Четвертый вариант", "description": "Подробное описание четвертого варианта для создания переполнения контента в мобильном вьюпорте"},
-                            {"label": "Пятый вариант", "description": "Еще одно длинное описание для пятого варианта, чтобы гарантировать переполнение карточки на экране 412x915"},
-                            {"label": "Шестой вариант", "description": "Финальное описание для шестого варианта, завершающее список опций для тестирования мобильной верстки"}
-                        ],
-                    }],
-                })
-            self.send_json({"data": rows})
         elif path == "/api/event":
-            with FixtureState.lock:
-                question_event_sent = FixtureState.question_event_sent
-                if not question_event_sent:
-                    FixtureState.question_event_sent = True
-            if not question_event_sent:
-                event = {
-                    "type": "question.asked",
-                    "properties": {
-                        "sessionID": "ses_fixture",
-                        "requestID": "question_fixture",
-                        "questions": [{
-                            "header": "Среда",
-                            "question": "Как продолжить fixture?",
-                            "multiple": False,
-                            "options": [{"label": "Использовать fixture", "description": "Проверка native question event"}],
-                        }],
-                    },
-                }
-            else:
-                event = {"type": "server.connected"}
+            event = {"type": "server.connected"}
             body = f"data: {json.dumps(event)}\n\n".encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -373,7 +323,7 @@ class Backend(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif path in ("/api/vcs/status", "/api/file/status", "/api/vcs/diff", "/api/session/ses_fixture/diff", "/api/command"):
+        elif path in ("/api/vcs/status", "/api/vcs/diff", "/api/session/ses_fixture/diff", "/api/command"):
             self.send_json({"data": []})
         elif path == "/api/vcs":
             self.send_json({"data": {"branch": "main"}})
@@ -394,12 +344,8 @@ class Backend(BaseHTTPRequestHandler):
                 FixtureState.created_sessions[session_id] = created
             self.send_json({"data": created})
             return
-        if path in ("/api/session/ses_fixture/prompt_async", "/api/session/ses_fixture/prompt"):
+        if path == "/api/session/ses_fixture/prompt":
             text = str(payload.get("text") or "")
-            if not text and isinstance(payload.get("prompt"), dict):
-                text = str(payload["prompt"].get("text") or "")
-            if not text and isinstance(payload.get("parts"), list):
-                text = "\n".join(str(part.get("text") or "") for part in payload["parts"] if isinstance(part, dict) and part.get("type") == "text").strip()
             with FixtureState.lock:
                 FixtureState.managed_sends.append({"text": text})
                 should_fail = FixtureState.managed_failures > 0
@@ -412,7 +358,7 @@ class Backend(BaseHTTPRequestHandler):
             if text == "queue exactly once":
                 FixtureState.queued_prompt_event.set()
             return
-        if "/permission/" in path or "/permissions/" in path:
+        if "/permission/" in path:
             with FixtureState.lock:
                 FixtureState.permission_pending = False
         if path.startswith("/api/session/ses_fixture/form/") and path.endswith("/reply"):
@@ -425,18 +371,10 @@ class Backend(BaseHTTPRequestHandler):
             with FixtureState.lock:
                 FixtureState.form_pending = False
                 FixtureState.form_reply = payload
-        elif path.startswith("/api/session/ses_fixture/form/") and path.endswith("/cancel"):
+        elif path.startswith("/api/session/ses_fixture/form/") and self.command == "DELETE":
             with FixtureState.lock:
                 FixtureState.form_pending = False
                 FixtureState.form_cancelled = True
-        elif path == "/api/question/question_fixture/reply":
-            with FixtureState.lock:
-                FixtureState.question_pending = False
-                FixtureState.question_reply = payload
-        elif path.startswith("/api/question/") and path.endswith("/reject"):
-            with FixtureState.lock:
-                FixtureState.question_pending = False
-                FixtureState.question_rejected = True
         self.send_json({"data": {"ok": True}})
 
     do_PATCH = do_POST
@@ -772,17 +710,17 @@ def desktop(browser, base_url: str, server_workflow) -> None:
     assert FixtureState.form_reply_snapshot() == {"answer": {"environment": "fixture"}}
 
     page.evaluate("""() => window.dispatchEvent(new CustomEvent('custom-opencode:event', {detail: {
-        type: 'form.asked',
-        properties: {
+        type: 'form.created',
+        data: {form: {
             sessionID: 'ses_fixture',
-            formID: 'frm_event_fixture',
+            id: 'frm_event_fixture',
             title: 'Событие формы',
             fields: [
                 {key: 'ratio', title: 'Коэффициент', type: 'number', required: true},
                 {key: 'count', title: 'Количество', type: 'integer', required: true},
                 {key: 'enabled', title: 'Включить', type: 'boolean', required: true},
             ],
-        },
+        }},
     }}))""")
     page.locator("#questionHost .question-card").wait_for(state="visible")
     page.locator('[data-question-custom="0"]').fill("2.5")
@@ -791,40 +729,37 @@ def desktop(browser, base_url: str, server_workflow) -> None:
     FixtureState.set_form_reply_delay(True)
     page.click("[data-question-submit]")
     page.evaluate("""() => window.dispatchEvent(new CustomEvent('custom-opencode:event', {detail: {
-        type: 'form.asked',
-        properties: {
+        type: 'form.created',
+        data: {form: {
             sessionID: 'ses_fixture',
-            formID: 'frm_late_fixture',
+            id: 'frm_late_fixture',
             title: 'Поздняя форма',
             fields: [{key: 'late_value', title: 'Новое значение', type: 'string', required: true}],
-        },
+        }},
     }}))""")
     page.locator("#questionHost .question-title").wait_for(state="visible")
     page.wait_for_timeout(700)
     assert "Поздняя форма" in page.locator("#questionHost .question-title").inner_text()
     page.evaluate("""() => window.dispatchEvent(new CustomEvent('custom-opencode:event', {detail: {
         type: 'form.cancelled',
-        properties: {sessionID: 'ses_fixture', formID: 'frm_late_fixture'},
+        data: {sessionID: 'ses_fixture', id: 'frm_late_fixture'},
     }}))""")
     page.wait_for_function("document.querySelector('#questionHost').hidden")
 
     page.evaluate("""() => window.dispatchEvent(new CustomEvent('custom-opencode:event', {detail: {
-        type: 'question.asked',
-        properties: {
+        type: 'form.created',
+        data: {form: {
             sessionID: 'ses_fixture',
-            requestID: 'question_event_fixture',
-            questions: [{
-                header: 'Source',
-                question: 'Event question?',
-                multiple: false,
-                options: [{label:'Continue',description:'Question event'}],
-            }],
-        },
+            id: 'frm_reject_fixture',
+            title: 'Source',
+            fields: [{key: 'source', title: 'Event question?', type: 'string', options: [{value: 'continue', label: 'Continue'}]}],
+        }},
     }}))""")
     page.locator("#questionHost .question-card").wait_for(state="visible")
     assert page.locator("#questionHost .question-title").inner_text() == "Source"
     page.click("[data-question-reject]")
     page.wait_for_function("document.querySelector('#questionHost').hidden")
+    assert FixtureState.form_cancelled_snapshot(), "reject must DELETE the form"
 
     page.locator("#permissionBanner").wait_for(state="visible")
     page.locator("#permissionBanner .permission-project-button").wait_for(state="visible")

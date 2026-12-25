@@ -83,7 +83,7 @@ export default {
     const recovery = createMcpRecovery({
       list: async () => (await ctx.mcp.list()).data,
       connect: async (name) => {
-        const endpoint = new URL(`/api/mcp/${encodeURIComponent(name)}/connect`, url)
+        const endpoint = new URL(`/api/experimental/mcp/${encodeURIComponent(name)}/connect`, url)
         endpoint.searchParams.set("location[directory]", ctx.location.directory)
         const response = await fetch(endpoint, {
           method: "POST", redirect: "error",

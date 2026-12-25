@@ -149,6 +149,8 @@ Critical review uses Alibaba DeepSeek V4 Pro 0813 / max and is read-only. The re
 
 ## Configured subagents
 
+Only the primary agent delegates: the template sets `experimental.subagent_depth: 1`. OpenCode 2.6 raised its own default to 2, which would let a builder start further paid subagents.
+
 - `fast-reader`: Qwen 3.8 Flash / low, read-only.
 - `role-builder`: Qwen 3.7 Plus / medium.
 - `role-builder-high`: Qwen 3.7 Plus / high.

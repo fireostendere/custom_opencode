@@ -445,13 +445,13 @@ MCP_RAG_BIN=
 PONYTAIL_ENABLED=1
 PONYTAIL_DEFAULT_MODE=full
 # PONYTAIL_UPSTREAM_URL=https://github.com/DietrichGebert/ponytail.git
-# PONYTAIL_PIN_COMMIT=96608e078b2d5ea607c5c3b8b5a54d1c1fba6846
+# PONYTAIL_PIN_COMMIT=4b36f09c2754e7663f93afe1ee8b79b684e59356
 # PONYTAIL_CHECKOUT_DIR=
 ```
 
 `PONYTAIL_ENABLED=1` включает managed OpenCode V2 plugin и делает provisioning обязательным. `0` убирает plugin из отрендеренного `opencode.json`, но не удаляет его checkout. `PONYTAIL_DEFAULT_MODE` принимает `off`, `lite`, `full` или `ultra` и записывается только при отсутствии `.ponytail-active`.
 
-По умолчанию используется Ponytail v5.3.3, pinned upstream commit `96608e078b2d5ea607c5c3b8b5a54d1c1fba6846`. Installer принимает только полный SHA и обновляет существующий checkout только fast-forward-ом после проверки origin `https://github.com/DietrichGebert/ponytail.git`, ветки `main`, чистого состояния и того, что pin является предком `origin/main`.
+По умолчанию используется Ponytail v5.4.0, pinned upstream commit `4b36f09c2754e7663f93afe1ee8b79b684e59356`. Installer принимает только полный SHA и обновляет существующий checkout только fast-forward-ом после проверки origin `https://github.com/DietrichGebert/ponytail.git`, ветки `main`, чистого состояния и того, что pin является предком `origin/main`.
 
 Состояние режима находится в `$XDG_CONFIG_HOME/opencode/.ponytail-active` или `~/.config/opencode/.ponytail-active`. Менять режим во время работы можно командами `/ponytail`, `/ponytail lite`, `/ponytail full`, `/ponytail ultra` и `/ponytail off`.
 
@@ -470,7 +470,7 @@ PONYTAIL_DEFAULT_MODE=full
 
 ## Планирование задач
 
-Установленный `AGENTS.md` и plugin `visible-plan.js` требуют явный план для любой работы primary-agent с инструментами. `todowrite` относится к V1 и отсутствует в OpenCode V2; вместо него Build и Plan используют закреплённый tool `plan_update`.
+Установленный `AGENTS.md` и plugin `visible-plan.js` требуют явный план для любой работы primary-agent с инструментами. Native `todowrite` в OpenCode V2 выключен по умолчанию: это экспериментальный tool за флагом (`OPENCODE_FLAGS=todo` или `experimental.todo: true`). Шаблон его не включает; Build и Plan используют закреплённый tool `plan_update`.
 
 Для чисто разговорного одношагового ответа без инструментов формальный план не создаётся. Во всех остальных случаях модель может сначала изучить контекст read-only инструментами, затем обязана вызвать `plan_update` до первой изменяющей операции. Tool атомарно записывает 1-7 пунктов в `~/.opencode/plan/<sessionID>-plan.md`; повторные вызовы обновляют статусы. Harness отклоняет shell/edit/write/patch/subagent и неизвестные потенциально изменяющие tools, пока план текущего пользовательского хода не опубликован.
 
@@ -570,7 +570,7 @@ OPENCODE_LEGACY_AUTH_FILE=
 ## Installer
 
 ```text
-OPENCODE_CLI_PACKAGE=@opencode/cli@2.3.0
+OPENCODE_CLI_PACKAGE=@opencode/cli@2.6.7
 OPENCODE_CONFIG_DIR=
 OPENCODE_AUTH_FILE=
 OPENCODE_CONFIG_BACKUP_DIR=

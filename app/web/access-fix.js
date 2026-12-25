@@ -174,15 +174,8 @@ async function sessionDirectory(sessionID) {
 
 async function permissionRequests(directory) {
   const params = new URLSearchParams({ 'location[directory]':directory })
-  for (const endpoint of ['/api/permission/request', '/api/permission']) {
-    try {
-      const value = dataOf(await request(`${endpoint}?${params}`))
-      if (Array.isArray(value)) return value.filter((item) => item && typeof item === 'object')
-    } catch (error) {
-      if (![404,405].includes(error.status)) throw error
-    }
-  }
-  return []
+  const value = dataOf(await request(`/api/permission/request?${params}`))
+  return Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : []
 }
 
 function clearBanner() {
@@ -284,20 +277,9 @@ async function sendPermissionReply(requestRow, reply) {
   if (!sid || !pid) throw new Error('permission id is missing')
   const sidQ = encodeURIComponent(sid)
   const pidQ = encodeURIComponent(pid)
-  try {
-    return await request(`/api/session/${sidQ}/permission/${pidQ}/reply`, {
-      method:'POST',
-      body:JSON.stringify({ reply }),
-    })
-  } catch (error) {
-    if (![400,404,405,422].includes(error.status)) throw error
-  }
-  return request(`/api/session/${sidQ}/permissions/${pidQ}`, {
+  return request(`/api/session/${sidQ}/permission/${pidQ}/reply`, {
     method:'POST',
-    body:JSON.stringify({
-      response: reply === 'reject' ? 'reject' : 'once',
-      remember: reply === 'always',
-    }),
+    body:JSON.stringify({ reply }),
   })
 }
 
