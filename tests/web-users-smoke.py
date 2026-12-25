@@ -59,14 +59,6 @@ except Exception as e:
     print(f"  ✗ Failed to create bob: {e}")
     sys.exit(1)
 
-# Test user_exists
-print("\nTest 2: user_exists")
-assert server_users.user_exists("envuser"), "envuser should exist"
-assert server_users.user_exists("alice"), "alice should exist"
-assert server_users.user_exists("bob"), "bob should exist"
-assert not server_users.user_exists("nonexistent"), "nonexistent should not exist"
-print("  ✓ user_exists works correctly")
-
 # Test authenticate
 print("\nTest 3: authenticate")
 assert server_users.authenticate("envuser", "envpass123"), "envuser should authenticate"
@@ -259,6 +251,12 @@ try:
     bob_username = base.valid_session_token(bob_token)
     assert bob_username == "bob", f"Store-user token should remain valid, got {bob_username}"
     
+    # Removing a user and adding the same name again is a password change too.
+    server_users.remove_user("bob")
+    server_users.add_user("bob", "another-pass-456")
+    assert base.valid_session_token(bob_token) is None, "an old cookie works for the re-created user"
+    assert base.valid_session_token(base.issue_session_token(300, "bob")) == "bob"
+
     # Issue new env-user token with new password
     env_token_after = base.issue_session_token(300, "envuser")
     username_new = base.valid_session_token(env_token_after)

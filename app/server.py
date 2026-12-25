@@ -699,25 +699,36 @@ def _auth_key_v2() -> bytes:
     return hashlib.sha256(f"custom-opencode-auth-v2\0{secret}".encode("utf-8")).digest()
 
 
-def _env_password_fingerprint() -> str:
-    """Fingerprint of current CLIENT_PASSWORD for env-user token invalidation.
+def _password_fingerprint(username: str) -> str | None:
+    """Ties a token to the password it was issued for; None for an unknown user.
 
-    Keyed with the server secret: the value travels in the readable cookie
-    payload, so an unkeyed hash of the admin password would be an offline
-    brute-force target for anyone holding a (possibly expired) cookie.
+    A changed admin password, or a store user removed and added again, ends
+    older sessions. Keyed with the server secret: the value travels in the
+    readable cookie payload, so an unkeyed hash of the password would be an
+    offline brute-force target for anyone holding a (possibly expired) cookie.
     """
-    return hmac.new(_auth_key_v2(), f"custom-opencode-env-fp\0{CLIENT_PASSWORD}".encode(), hashlib.sha256).hexdigest()
+    if username == CLIENT_USER:
+        secret = f"custom-opencode-env-fp\0{CLIENT_PASSWORD}"
+    else:
+        try:
+            row = next((user for user in server_users.read_users() if user["username"] == username), None)
+        except server_users.UsersError:
+            return None
+        if row is None:
+            return None
+        secret = f"custom-opencode-store-fp\0{row['salt']}{row['hash']}"
+    return hmac.new(_auth_key_v2(), secret.encode(), hashlib.sha256).hexdigest()
 
 
 def issue_session_token(ttl_seconds: int, username: str | None = None) -> str:
     """Issue a v2 session token for the given username (defaults to CLIENT_USER)."""
     if username is None:
         username = CLIENT_USER
-    payload_dict = {"u": username, "exp": int(time.time()) + ttl_seconds, "v": 2, "nonce": secrets.token_urlsafe(16)}
-    if username == CLIENT_USER:
-        payload_dict["pf"] = _env_password_fingerprint()
     payload = json.dumps(
-        payload_dict,
+        {
+            "u": username, "exp": int(time.time()) + ttl_seconds, "v": 2,
+            "nonce": secrets.token_urlsafe(16), "pf": _password_fingerprint(username),
+        },
         separators=(",", ":"),
         ensure_ascii=False,
     ).encode("utf-8")
@@ -729,12 +740,16 @@ def valid_session_token(token: str) -> str | None:
     """Validate session token and return username (str) or None.
 
     v==1 tokens use legacy AUTH_KEY (must match CLIENT_USER).
-    v==2 tokens use _auth_key_v2() and check user_exists.
+    v==2 tokens use _auth_key_v2() and the user's current password fingerprint.
     """
     try:
         payload_part, signature_part = token.split(".", 1)
         payload = b64url_decode(payload_part)
         supplied_signature = b64url_decode(signature_part)
+        # Base64 decoding ignores junk characters and spare bits. A respelled
+        # cookie is another string for the logout list, so accept one spelling.
+        if token != f"{b64url_encode(payload)}.{b64url_encode(supplied_signature)}":
+            return None
         data = json.loads(payload.decode("utf-8"))
         if not isinstance(data, dict):
             return None
@@ -756,14 +771,10 @@ def valid_session_token(token: str) -> str | None:
             expected_signature = hmac.new(_auth_key_v2(), payload, hashlib.sha256).digest()
             if not hmac.compare_digest(supplied_signature, expected_signature):
                 return None
-            if not isinstance(username, str) or not server_users.user_exists(username):
+            fingerprint = _password_fingerprint(username) if isinstance(username, str) else None
+            supplied = data.get("pf")
+            if fingerprint is None or not isinstance(supplied, str) or not hmac.compare_digest(supplied, fingerprint):
                 return None
-            if username == CLIENT_USER:
-                pf = data.get("pf")
-                if not isinstance(pf, str):
-                    return None
-                if not hmac.compare_digest(pf, _env_password_fingerprint()):
-                    return None
         else:
             return None
 
