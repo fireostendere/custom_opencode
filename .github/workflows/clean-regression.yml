@@ -112,6 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           python tests/native-budget-regression.py --retry-once --output "$RUNNER_TEMP/native-budget"
+          python tests/native-budget-regression.py --budget-recovery --output "$RUNNER_TEMP/native-budget/recovery"
           test -n "$(ls -A "$RUNNER_TEMP/native-budget")"
       - uses: actions/upload-artifact@v7
         if: always()
