@@ -1506,15 +1506,18 @@ class RuntimeStore:
                     (project, task_id),
                 )
                 return []
+            # One chat runs one task at a time: its own paused or unverified task
+            # must not lock the files against the next prompt in that chat.
             rows = db.execute(
                 """SELECT ownership.path,ownership.task_id
                    FROM patch_ownership ownership
                    JOIN tasks task ON task.id=ownership.task_id
                    WHERE ownership.project_dir=? AND ownership.task_id<>?
+                     AND task.session_id IS NOT (SELECT session_id FROM tasks WHERE id=?)
                      AND task.state NOT IN ('completed','failed','cancelled')
                      AND ownership.path IN (%s)"""
                 % ",".join("?" for _ in normalized),
-                [project, task_id, *normalized],
+                [project, task_id, task_id, *normalized],
             ).fetchall()
             if rows:
                 # Reject the whole acquisition. Inserting before checking left

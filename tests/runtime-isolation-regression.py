@@ -89,6 +89,13 @@ class RuntimeIsolationTests(unittest.TestCase):
         self.assertTrue(self.store.ownership_replace(str(self.project), second["id"], ["free.py", "locked.py"]))
         self.assertEqual(self.owners(), {("locked.py", first["id"]), ("existing.py", second["id"])})
 
+    def test_paused_task_does_not_lock_its_own_chat(self):
+        paused, following, other = self.task(), self.task(), self.task("other")
+        self.store.ownership_replace(str(self.project), paused["id"], ["a.py"])
+        self.store.transition(paused["id"], "paused")
+        self.assertEqual(self.store.ownership_replace(str(self.project), following["id"], ["a.py"]), [])
+        self.assertTrue(self.store.ownership_replace(str(self.project), other["id"], ["a.py"]))
+
     def test_terminal_owner_releases_files(self):
         first, second = self.task("one"), self.task("two")
         self.store.ownership_replace(str(self.project), first["id"], ["a.py"])
