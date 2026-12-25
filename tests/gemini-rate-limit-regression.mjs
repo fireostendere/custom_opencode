@@ -2,20 +2,18 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
-import { register } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
-register("./opencode-plugin-stub-hooks.mjs", import.meta.url)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const state = mkdtempSync(join(tmpdir(), "custom-opencode-gemini-"))
 process.env.CUSTOM_OPENCODE_STATE_DIR = state
 
 try {
-  const source = readFileSync(resolve(root, "config/plugins/gemini-rate-limit.js"), "utf8")
-  const mod = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
+  const file = pathToFileURL(resolve(root, "config/plugins/gemini-rate-limit.js")).href
+  const mod = await import(file)
   assert.equal(mod.parseRetrySeconds("Please retry in 1.2s.", null), 2)
   assert.equal(mod.quotaBucket("input_token_count"), "tpm")
-  assert.equal(mod.quotaBucket("generate_requests", "per day"), "rpd")
+  assert.equal(mod.quotaBucket("generate_requests per day"), "rpd")
   assert.equal(mod.quotaBucket("generate_requests"), "rpm")
   assert.ok(
     mod.parseRetrySeconds(
@@ -24,78 +22,17 @@ try {
     ) <= 5,
   )
 
-  let calls = 0
-  let now = Date.now()
-  const realNow = Date.now
-  Date.now = () => now
-  const retrying = mod.createRetryFetch(
-    async (input) => {
-      calls += 1
-      if (input instanceof Request) await input.text()
-      return new Response(calls === 1 ? "Please retry in 1s." : "ok", {
-        status: calls === 1 ? 429 : 200,
-      })
-    },
-    {
-      sleepFn: async (ms) => {
-        now += ms
-      },
-    },
-  )
-  assert.equal(mod.createRetryFetch(retrying), retrying, "fetch wrapping must be idempotent")
-  const response = await retrying(
-    new Request("https://generativelanguage.googleapis.com/v1/test", {
-      method: "POST",
-      body: "payload",
-    }),
-  )
-  assert.equal(await response.text(), "ok")
-  assert.equal(calls, 2, "one 429 must cause one retry, not nested retry trees")
-  now += 86_400_000
-  await retrying("https://generativelanguage.googleapis.com/v1/test")
-  assert.equal(
-    mod.getUsageSnapshot().requestsToday,
-    1,
-    "the first request after UTC rollover must be counted",
-  )
-
-  let limitedCalls = 0
-  const terminal = mod.createRetryFetch(
-    async () => {
-      limitedCalls += 1
-      return new Response("Please retry in 1s.", { status: 429 })
-    },
-    {
-      sleepFn: async (ms) => {
-        now += ms
-      },
-    },
-  )
-  const terminalResponse = await terminal("https://generativelanguage.googleapis.com/v1/test")
-  assert.equal(limitedCalls, 6)
-  assert.equal(
-    await terminalResponse.text(),
-    "Please retry in 1s.",
-    "terminal 429 body must remain readable",
-  )
-  assert.equal(JSON.parse(readFileSync(join(state, "rate-limit.json"), "utf8")).active, true)
-
-  const controller = new AbortController()
-  controller.abort()
-  await assert.rejects(
-    retrying("https://generativelanguage.googleapis.com/v1/test", { signal: controller.signal }),
-    { name: "AbortError" },
-  )
-  Date.now = realNow
-
   const readState = () => JSON.parse(readFileSync(join(state, "rate-limit.json"), "utf8"))
+  mod.writeRateLimitState({ active: true, seconds: 40, until: Date.now() + 40_000 })
   const live = readState()
   assert.ok(live.active && live.until > Date.now(), "fixture: a live countdown exists before plugin load")
   const original = globalThis.fetch
   const hooks = {}
   let disposed = 0
-  const noHooks = { session: { hook: async () => ({ dispose: () => {} }) } }
+  const silent = { subscribe: () => new ReadableStream().values() }
+  const noHooks = { event: silent, session: { hook: async () => ({ dispose: () => {} }) } }
   const cleanup = await mod.default.setup({
+    event: silent,
     session: {
       hook: async (name, callback) => {
         hooks[name] = callback
@@ -117,11 +54,12 @@ try {
   )
   let event = {
     model: { providerID: "google" },
-    error: { status: 429, message: "Please retry in 51s." },
+    error: { status: 429, message: "Quota exceeded for metric: generate_requests_per_model. Please retry in 51s." },
     attempt: 1,
   }
   await hooks.retry(event)
   assert.deepEqual(event.decision, { retry: true, delay: 30000 })
+  assert.equal(readState().limitedBucket, "rpm", "the panel marks the quota that was hit")
   event = { ...event, attempt: 3 }
   await hooks.retry(event)
   assert.deepEqual(event.decision, { retry: false })
@@ -142,8 +80,48 @@ try {
   await (await mod.default.setup(noHooks))()
   assert.equal(statSync(join(state, "rate-limit.json")).mtimeMs, before, "no state write for an idle load/unload")
   assert.equal(statSync(join(state, "rate-limit.json")).mode & 0o777, 0o600)
+
+  // Usage comes from the engine's step events. Two open projects run two copies
+  // of the plugin and both see every session: each step is counted once.
+  const realNow = Date.now
+  let now = Date.parse("2026-12-25T23:58:00Z")
+  Date.now = () => now
+  const load = async (directory, copy) => {
+    let emit
+    const events = new ReadableStream({ start(controller) { emit = (event) => controller.enqueue(event) } })
+    const { default: plugin } = await import(`${file}?${copy}`)
+    const stop = await plugin.setup({ ...noHooks, location: { directory }, event: { subscribe: () => events.values() } })
+    return { emit, stop }
+  }
+  const projects = [await load("/a", "a"), await load("/b", "b")]
+  const step = async (directory, id, providerID, tokens) => {
+    for (const [type, data] of [["started", { model: { providerID, id: "m" } }], ["ended", { tokens }]])
+      for (const { emit } of projects)
+        emit({ type: `session.step.${type}`, location: { directory }, data: { sessionID: "s", assistantMessageID: id, ...data } })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  const tokens = { input: 100, output: 9, reasoning: 0, cache: { read: 20, write: 0 } }
+  await step("/a", "one", "google", tokens)
+  await step("/b", "two", "google", tokens)
+  await step("/a", "three", "openai", tokens)
+  assert.deepEqual(readState().usage, { tokensLastMinute: 240, requestsLastMinute: 2, day: "2026-12-25", tokensToday: 240, requestsToday: 2 })
+  // A restart: the minute is over, the day goes on; then midnight UTC starts a new one.
+  for (const { stop } of projects.splice(0)) await stop()
+  delete globalThis[Symbol.for("custom-opencode.gemini-usage")]
+  now += 61_000
+  projects.push(await load("/a", "restarted"))
+  assert.deepEqual(readState().usage, { tokensLastMinute: 0, requestsLastMinute: 0, day: "2026-12-25", tokensToday: 240, requestsToday: 2 })
+  now += 61_000
+  await step("/a", "four", "google", tokens)
+  assert.deepEqual(readState().usage, { tokensLastMinute: 120, requestsLastMinute: 1, day: "2026-12-26", tokensToday: 120, requestsToday: 1 })
+  // Counting never hides a countdown in progress.
+  mod.writeRateLimitState({ active: true, seconds: 9, until: now + 9000 })
+  await step("/a", "five", "google", tokens)
+  assert.equal(readState().active, true)
+  for (const { stop } of projects) await stop()
+  Date.now = realNow
   console.log(
-    "Gemini rate-limit regression OK: single native retry owner, bounded retry, abort, cleanup, private atomic state, live countdown preserved across reloads",
+    "Gemini rate-limit regression OK: single native retry owner, cleanup, private atomic state, live countdown preserved across reloads, usage counted from step events",
   )
 } finally {
   rmSync(state, { recursive: true, force: true })

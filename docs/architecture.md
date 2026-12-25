@@ -91,7 +91,7 @@ Browser-only appearance/login UI preferences в этот файл не попа�
 
 ## Quick sessions и project boundary
 
-Quick session создаётся в отдельном `<scratch>/session-<random>/`. Cleanup разрешён только после containment check.
+Quick session создаётся в отдельном `<scratch>/session-<random>/`. Cleanup удаляет только созданные сервером папки `session-<random>` после containment check и оставляет папку, пока в ней работает другая сессия, например fork.
 
 Project browser и workflow endpoints используют canonicalized path и `OPENCODE_PROJECT_ROOTS`. Symlink/path traversal за allowlist не допускается.
 

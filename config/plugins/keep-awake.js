@@ -3,16 +3,21 @@ import { startEvents } from "../events.js"
 const GRACE_MIN = 30
 // A session that never reports idle (crash, lost event) cannot pin the machine awake forever.
 const STALE_BUSY_MS = 6 * 60 * 60_000
-let keeper = null
-let warned = false
-// One plugin instance per location shares this module; only the last one out releases.
-let instances = 0
-// The one shared keeper lives while ANY session is busy: parallel sessions and
-// subagents finish independently and one idle session must not release it.
-const busy = new Map()
-// Named holds from other plugins (the D&D watcher waiting for players) keep
-// the machine awake while no session is busy.
-const holds = new Set()
+// Every open project, and the D&D watcher, evaluates its own copy of this module
+// and sees the events of all sessions, so the one keeper lives on globalThis.
+const shared = (globalThis[Symbol.for("custom-opencode.keep-awake")] ??= {
+  keeper: null,
+  warned: false,
+  // Only the last plugin instance out releases.
+  instances: 0,
+  // The keeper lives while ANY session is busy: parallel sessions and
+  // subagents finish independently and one idle session must not release it.
+  busy: new Map(),
+  // Named holds from other plugins (the D&D watcher waiting for players) keep
+  // the machine awake while no session is busy.
+  holds: new Set(),
+})
+const { busy, holds } = shared
 
 function alive(process) {
   return !!process && process.exitCode === null && process.signalCode === null
@@ -41,24 +46,24 @@ export function classify(type) {
 }
 
 function ensureKeeper() {
-  if (!alive(keeper)) keeper = null
-  if (keeper) return
+  if (!alive(shared.keeper)) shared.keeper = null
+  if (shared.keeper) return
 
   try {
-    keeper = Bun.spawn(powershellCmd(), { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
+    shared.keeper = Bun.spawn(powershellCmd(), { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
   } catch (error) {
-    if (!warned) {
-      warned = true
+    if (!shared.warned) {
+      shared.warned = true
       console.warn(`[keep-awake] cannot spawn powershell.exe: ${error?.message ?? error}`)
     }
   }
 }
 
 function releaseKeeper() {
-  if (alive(keeper)) {
-    try { keeper.kill() } catch {}
+  if (alive(shared.keeper)) {
+    try { shared.keeper.kill() } catch {}
   }
-  keeper = null
+  shared.keeper = null
 }
 
 export function observe(event, now = Date.now()) {
@@ -87,7 +92,7 @@ export function releaseAwake(key) {
 export default {
   id: "keep-awake",
   setup(ctx) {
-    instances += 1
+    shared.instances += 1
     const sync = (awake) => (awake ? ensureKeeper() : releaseKeeper())
     const stop = startEvents(ctx, (event) => {
       if (classify(event?.type) !== "ignore") sync(observe(event))
@@ -98,7 +103,7 @@ export default {
     return () => {
       stop()
       clearInterval(renew)
-      if (--instances > 0) return
+      if (--shared.instances > 0) return
       busy.clear()
       releaseKeeper()
     }

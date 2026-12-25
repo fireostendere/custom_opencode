@@ -1,43 +1,43 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { startEvents } from "../events.js"
 
 const STATE_DIR =
   process.env.CUSTOM_OPENCODE_STATE_DIR || join(homedir(), ".local", "state", "custom-opencode")
 const STATE_FILE = join(STATE_DIR, "rate-limit.json")
-const WRAPPED_FETCH = Symbol.for("custom-opencode.gemini-rate-limit.fetch")
-const handledResponses = new WeakSet()
 const DEFAULT_LIMITS = { tpm: 2000000, rpm: 1000, rpd: 4000000 }
-const requestHistory = []
-let dailyTokens = 0
-let dailyRequests = 0
-let lastDay = new Date(Date.now()).toISOString().slice(0, 10)
+const MINUTE_MS = 60_000
 let stateWrite = 0
+
+// Every open project runs its own copy of this plugin, so the counters live on
+// globalThis; the day's totals also survive a restart through the state file.
+const usage = (globalThis[Symbol.for("custom-opencode.gemini-usage")] ??= (({ day, tokensToday = 0, requestsToday = 0 }) =>
+  ({ recent: [], day, tokensToday, requestsToday }))(readRateLimitState()?.usage ?? {}))
 
 function ensureStateDir() {
   mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
   chmodSync(STATE_DIR, 0o700)
 }
 
-function cleanOldRequests() {
+export function getUsageSnapshot() {
   const now = Date.now()
-  while (requestHistory.length && now - requestHistory[0].time > 60000) requestHistory.shift()
+  const day = new Date(now).toISOString().slice(0, 10)
+  usage.recent = usage.recent.filter((request) => now - request.time <= MINUTE_MS)
+  if (usage.day !== day) Object.assign(usage, { day, tokensToday: 0, requestsToday: 0 })
+  const { recent, ...today } = usage
+  return {
+    tokensLastMinute: recent.reduce((sum, request) => sum + request.tokens, 0),
+    requestsLastMinute: recent.length,
+    ...today,
+  }
 }
 
-export function getUsageSnapshot() {
-  cleanOldRequests()
-  const today = new Date(Date.now()).toISOString().slice(0, 10)
-  if (today !== lastDay) {
-    dailyTokens = 0
-    dailyRequests = 0
-    lastDay = today
-  }
-  return {
-    tokensLastMinute: requestHistory.reduce((sum, request) => sum + request.tokens, 0),
-    requestsLastMinute: requestHistory.length,
-    tokensToday: dailyTokens,
-    requestsToday: dailyRequests,
-  }
+function countRequest(tokens) {
+  getUsageSnapshot() // starts a new day when needed
+  usage.recent.push({ time: Date.now(), tokens })
+  usage.tokensToday += tokens
+  usage.requestsToday += 1
 }
 
 export function writeRateLimitState(data) {
@@ -70,24 +70,9 @@ export function readRateLimitState() {
 const liveCountdown = (state) =>
   state?.active === true && Number(state.until) > Date.now() ? state : null
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function requestSignal(input, init) {
-  if (init?.signal) return init.signal
-  return typeof Request !== "undefined" && input instanceof Request ? input.signal : undefined
-}
-
-function abortError(signal) {
-  if (typeof signal?.throwIfAborted === "function") signal.throwIfAborted()
-  if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError")
-}
-
-async function discard(response) {
-  try {
-    await response.body?.cancel()
-  } catch {}
+// A live countdown rewrites the file every second, usage included.
+function writeUsage() {
+  if (!liveCountdown(readRateLimitState())) writeRateLimitState({ active: false, seconds: 0 })
 }
 
 export function parseRetrySeconds(text, headers) {
@@ -112,105 +97,11 @@ export function parseRetrySeconds(text, headers) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : 60
 }
 
-export function quotaBucket(metric, text = "") {
-  const value = `${metric || ""} ${text}`.toLowerCase()
+export function quotaBucket(text) {
+  const value = String(text).toLowerCase()
   if (value.includes("token")) return "tpm"
   if (value.includes("day") || value.includes("daily")) return "rpd"
   return value.includes("request") ? "rpm" : "tpm"
-}
-
-export function createRetryFetch(origFetch, { sleepFn = sleep } = {}) {
-  if (origFetch?.[WRAPPED_FETCH]) return origFetch
-  let cooldownUntil = 0
-  let nextRetryAt = 0
-
-  async function wrappedFetch(input, init, attempt = 0, initialResponse) {
-    const signal = requestSignal(input, init)
-    abortError(signal)
-    const url =
-      typeof input === "string" ? input : input instanceof URL ? input.href : input?.url || ""
-    const isGoogle =
-      url.includes("generativelanguage.googleapis.com") || url.includes("aiplatform.googleapis.com")
-    const retryInput =
-      typeof Request !== "undefined" && input instanceof Request ? input.clone() : input
-    const response = initialResponse || (await origFetch(input, init))
-    handledResponses.add(response)
-
-    if (!isGoogle || response.status !== 429) {
-      if (isGoogle && response.ok) {
-        getUsageSnapshot()
-        const body = typeof init?.body === "string" ? init.body : ""
-        const estimatedTokens = Math.max(50, Math.ceil((body.length || 200) / 4))
-        requestHistory.push({ time: Date.now(), tokens: estimatedTokens })
-        dailyRequests += 1
-        dailyTokens += estimatedTokens
-        if (Date.now() >= cooldownUntil) writeRateLimitState({ active: false, seconds: 0 })
-      }
-      return response
-    }
-
-    let retrySeconds = 60
-    let metric = "generate_content_paid_tier_input_token_count"
-    let limit = 2000000
-    let details = ""
-    try {
-      details = await response.clone().text()
-      retrySeconds = parseRetrySeconds(details, response.headers)
-      const metricMatch = /metric:\s*([^\s,]+)/i.exec(details)
-      const limitMatch = /limit:\s*([0-9]+)/i.exec(details)
-      if (metricMatch) metric = metricMatch[1]
-      if (limitMatch) limit = parseInt(limitMatch[1], 10)
-    } catch {
-      retrySeconds = parseRetrySeconds("", response.headers)
-    }
-
-    const earliest = Date.now() + (retrySeconds + 1) * 1000
-    const limitedBucket = quotaBucket(metric, details)
-    const limits = { ...DEFAULT_LIMITS, [limitedBucket]: limit }
-    if (attempt >= 5) {
-      writeRateLimitState({
-        active: true,
-        seconds: retrySeconds,
-        total: retrySeconds,
-        until: earliest,
-        metric,
-        limit,
-        limits,
-        limitedBucket,
-      })
-      return response
-    }
-    await discard(response)
-    const retryAt = Math.max(earliest, nextRetryAt)
-    nextRetryAt = retryAt + 1000
-    cooldownUntil = Math.max(cooldownUntil, retryAt)
-    console.warn(
-      `[gemini-rate-limit] 429 Quota Exceeded. Retrying in ${Math.ceil((retryAt - Date.now()) / 1000)}s (attempt ${attempt + 1})...`,
-    )
-
-    while (Date.now() < retryAt) {
-      abortError(signal)
-      const remaining = Math.max(1, Math.ceil((cooldownUntil - Date.now()) / 1000))
-      writeRateLimitState({
-        active: true,
-        provider: "google",
-        seconds: remaining,
-        total: retrySeconds + 1,
-        until: cooldownUntil,
-        metric,
-        limit,
-        limits,
-        limitedBucket,
-        message: `Лимит Gemini (429): повтор через ${remaining}с…`,
-      })
-      await sleepFn(Math.min(1000, retryAt - Date.now()))
-    }
-    abortError(signal)
-    return wrappedFetch(retryInput, init, attempt + 1)
-  }
-
-  Object.defineProperty(wrappedFetch, WRAPPED_FETCH, { value: true })
-  return wrappedFetch
 }
 
 // Native V2 accepts a plain JS manifest; no runtime SDK dependency is needed.
@@ -220,7 +111,7 @@ export default {
     // Exactly one retry owner: the native scheduler. Global fetch wrappers
     // replay outside request hooks and otherwise evade the root-call budget.
     let timer
-    const countdown = ({ until, total, message }) => {
+    const countdown = ({ until, total, limitedBucket, message }) => {
       clearInterval(timer)
       const render = () => {
         const remaining = Math.max(0, Math.ceil((until - Date.now()) / 1000))
@@ -230,6 +121,7 @@ export default {
           seconds: remaining,
           total,
           until,
+          limitedBucket,
           ...(remaining > 0 ? { message: message(remaining) } : {}),
         })
         if (!remaining) clearInterval(timer)
@@ -245,9 +137,10 @@ export default {
       countdown({
         until: Number(existing.until),
         total: existing.total,
+        limitedBucket: existing.limitedBucket,
         message: (remaining) => `Лимит Gemini (429): повтор через ${remaining}с…`,
       })
-    else if (existing?.active) writeRateLimitState({ active: false, seconds: 0 })
+    else if (existing?.active || existing?.usage?.requestsLastMinute) writeUsage()
     const registration = await ctx.session.hook("retry", async (event) => {
       if (event.model?.providerID !== "google") return
       const status = Number(event.error?.status)
@@ -263,15 +156,34 @@ export default {
       countdown({
         until,
         total: seconds,
+        limitedBucket: quotaBucket(message),
         message: (remaining) => `Лимит Gemini (429): повтор через ${remaining}с…`,
       })
     })
+    const steps = new Set()
+    let expiry
+    const stop = startEvents(ctx, (event) => {
+      // Every open project sees the events of all sessions: count each step once.
+      if (event.location && event.location.directory !== ctx.location?.directory) return
+      const { assistantMessageID: step, model, tokens } = event.data ?? {}
+      if (event.type === "session.step.started" && model?.providerID === "google") steps.add(step)
+      else if (["session.step.ended", "session.step.failed"].includes(event.type) && steps.delete(step)) {
+        // Google limits input tokens, and cached ones are input too.
+        countRequest((tokens?.input ?? 0) + (tokens?.cache?.read ?? 0) + (tokens?.cache?.write ?? 0))
+        writeUsage()
+        clearTimeout(expiry)
+        expiry = setTimeout(writeUsage, MINUTE_MS + 1000)
+        expiry.unref?.()
+      }
+    })
     return async () => {
+      stop()
+      clearTimeout(expiry)
       clearInterval(timer)
       // The host still performs a scheduled retry after unload: keep a live
       // countdown for the next instance; clear only an expired active flag.
       const current = readRateLimitState()
-      if (current?.active && !liveCountdown(current)) writeRateLimitState({ active: false, seconds: 0 })
+      if (current?.active) writeUsage()
       await registration.dispose()
     }
   },

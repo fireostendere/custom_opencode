@@ -322,21 +322,6 @@ def _authenticate(username: str, password: str) -> bool:
     return _same(computed, found_user["hash"])
 
 
-def user_exists(username: str) -> bool:
-    """Check if username is env user or in store.
-
-    Store read errors → env check only.
-    """
-    env_user, _ = _env_credentials()
-    if _same(username, env_user):
-        return True
-    try:
-        users = read_users()
-    except UsersError:
-        return False
-    return any(user["username"] == username for user in users)
-
-
 def add_user(username: str, password: str) -> list[dict[str, Any]]:
     """Add a new user to the store.
 

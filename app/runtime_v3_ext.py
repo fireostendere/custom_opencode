@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import threading
 import time
 from typing import Any
 from urllib.parse import parse_qs
 
+from repo_services import run_git as _run_git
 from runtime_store import now_ms
 
 _LOCK=threading.Lock(); _REGISTERED=False
@@ -94,10 +94,6 @@ def maintenance_tick(runtime:Any,v3:Any,features:Any)->dict[str,int]:
 def _directory(features:Any,payload:dict[str,Any])->str:
     sid=str(payload.get("sessionID") or "")
     return features._session_directory(sid) if sid else features._canonical_directory(str(payload.get("directory") or ""))
-
-
-def _run_git(root:str,args:list[str],input_text:str|None=None,timeout:float=30.)->subprocess.CompletedProcess[str]:
-    return subprocess.run(["git","-C",root,*args],input=input_text,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=timeout,check=False)
 
 
 def _git_common_dir(root:str)->Path:

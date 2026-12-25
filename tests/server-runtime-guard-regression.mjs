@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { register } from "node:module"
-import { gzipSync, zstdCompressSync } from "node:zlib"
+import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib"
 
 register("./opencode-plugin-stub-hooks.mjs", import.meta.url)
 process.env.OPENCODE_RUNTIME_PLUGIN_TOKEN = "test-token"
@@ -159,9 +159,10 @@ try {
   await hooks["session:http.response"](untouchedResponse)
   assert.equal(await untouchedResponse.response.text(), "data: [DONE]\n\n")
 
-  // Native ChatGPT compaction sends zstd, not a plain JSON body. Keep an
-  // unchanged wire request byte-exact; rewritten generation bodies are JSON.
-  for (const [encoding, compress] of [["zstd", zstdCompressSync], ["gzip", gzipSync]]) {
+  // A ChatGPT sign-in sends zstd, not a plain JSON body. Keep an unchanged wire
+  // request byte-exact; a rewritten one stays compressed, because ChatGPT
+  // refuses plain bodies over ~1 MiB.
+  for (const [encoding, compress, decompress] of [["zstd", zstdCompressSync, zstdDecompressSync], ["gzip", gzipSync, gunzipSync]]) {
     for (const compact of [true, false]) {
       const sessionID = `ses_encoded_${encoding}_${compact}`
       const body = compact
@@ -183,9 +184,10 @@ try {
         assert.equal(event.request.headers.get("content-encoding"), encoding)
         assert.deepEqual(Buffer.from(await event.request.clone().arrayBuffer()), bytes)
       } else {
-        assert.equal(event.request.headers.get("content-encoding"), null, "plain JSON must not be labelled compressed")
+        assert.equal(event.request.headers.get("content-encoding"), encoding)
         assert.equal(event.request.headers.get("content-length"), null, "rewrites must remove the stale wire length")
-        assert.deepEqual(await event.request.clone().json(), { ...body, max_output_tokens: 1024 })
+        const wire = decompress(Buffer.from(await event.request.clone().arrayBuffer()))
+        assert.deepEqual(JSON.parse(wire.toString("utf8")), { ...body, max_output_tokens: 1024 })
       }
       assert.deepEqual(Buffer.from(await original.clone().arrayBuffer()), bytes, "decoding never consumes the original")
       const response = { sessionID, request: event.request, response: json({ usage: { output_tokens: 3 } }) }
@@ -320,6 +322,21 @@ try {
   await again.response.text()
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(count("/internal/runtime/request-after"), afterBefore + 1, "a reservation is never settled twice")
+  // Two calls in flight: a session count cannot tell them apart. The engine gives
+  // every plugin its own copy of the helper module, so link through another copy.
+  const { linkProviderRequest } = await import("../config/plugins/tui/lib/pending-provider-requests.js?another-plugin")
+  const flights = [request("ses_parallel"), request("ses_parallel", { kind: "title" })]
+  for (const flight of flights) await hooks["session:http.request"](flight)
+  const [reserved] = calls.filter((entry) => entry.url.endsWith("/internal/runtime/request-before") && entry.payload.sessionID === "ses_parallel")
+  const retyped = linkProviderRequest(flights[0].request, new Request(flights[0].request, { body: "{}" }))
+  const answered = { sessionID: "ses_parallel", request: retyped, response: new Response("data: [DONE]\n\n") }
+  await hooks["session:http.response"](answered)
+  await answered.response.text()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(
+    calls.filter((entry) => entry.url.endsWith("/internal/runtime/request-after") && entry.payload.sessionID === "ses_parallel").map((entry) => entry.payload.requestID),
+    [reserved.payload.requestID], "a linked replacement settles its own reservation",
+  )
 
   // The terminal SSE chunk is delivered while the ledger write is still pending.
   let releaseAfter
@@ -341,15 +358,16 @@ try {
   assert.equal(after[0].payload.usage.output, 3)
 
   // Compaction consumes final text; Qwen can otherwise finish in reasoning only.
-  for (const [agent, providerID, id, expected] of [
+  // V2 names the session's own agent on a compaction request; only `kind` tells.
+  for (const [kind, providerID, id, expected] of [
     ['compaction', 'ollama', 'qwen3.8-heretic:27b', 'none'],
     ['compaction', 'ollama', 'qwen3.8:27b', 'none'],
-    ['build', 'ollama', 'qwen3.8-heretic:27b', 'high'],
+    ['primary', 'ollama', 'qwen3.8-heretic:27b', 'high'],
     ['compaction', 'ollama', 'gpt-oss:20b', 'high'],
     ['compaction', 'other', 'qwen3.8:27b', 'high'],
   ]) {
     const event = {
-      sessionID: 'ses_compaction', agent, model: { providerID, id },
+      sessionID: 'ses_compaction', agent: 'build', kind, model: { providerID, id },
       request: new Request('http://localhost:11434/v1/chat/completions', {
         method: 'POST',
         body: JSON.stringify({ messages: [{ role: 'user', content: 'Summarize the Cedar project.' }], max_tokens: 8192, reasoning_effort: 'high' }),
@@ -357,7 +375,7 @@ try {
     }
     await hooks['session:http.request'](event)
     const body = await event.request.json()
-    assert.equal(body.reasoning_effort, expected, `${agent}/${providerID}/${id}`)
+    assert.equal(body.reasoning_effort, expected, `${kind}/${providerID}/${id}`)
     assert.equal(body.max_tokens, 1024, 'compaction must retain the output budget cap')
   }
   const toolBeforeCalls = calls.filter((entry) => entry.url.endsWith('/internal/runtime/tool-before')).length

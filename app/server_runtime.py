@@ -557,6 +557,8 @@ def _dispatch_task(features: Any, task: dict[str, Any]) -> Any:
             summary="Prompt accepted for dispatch",
             data={"route": route, "repo": git_snapshot(task["project_dir"])},
         )
+        if STORE.task_state(task["id"]) not in ACTIVE_STATES:
+            return None  # paused or cancelled while the route was being prepared
         result = features._send_backend_prompt(
             task["session_id"], str(task.get("text") or ""), list(task.get("files") or [])
         )
@@ -826,6 +828,7 @@ def _schedule_review(features: Any, task: dict, review: dict, verification: dict
             ],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=10,
             check=False,
         )
@@ -1003,6 +1006,12 @@ def _verify_finish(features: Any, task_id: str) -> None:
 
 
 _BACKEND_UNREACHABLE = False
+_BACKEND_BACK_AT = 0
+# "Not running" does not mean "finished" while the prompt is still on its way
+# (routing, git snapshot, upload), nor right after the engine comes back: it
+# resumes interrupted turns a little after it starts to answer.
+DISPATCH_GRACE_MS = 120_000
+RESUME_GRACE_MS = 30_000
 
 
 def _note_backend_unreachable(unreachable: bool) -> None:
@@ -1012,10 +1021,12 @@ def _note_backend_unreachable(unreachable: bool) -> None:
     finalize running tasks and double-dispatch queued ones); only the edges are
     recorded so a long outage does not flood the event log.
     """
-    global _BACKEND_UNREACHABLE
+    global _BACKEND_UNREACHABLE, _BACKEND_BACK_AT
     if unreachable == _BACKEND_UNREACHABLE:
         return
     _BACKEND_UNREACHABLE = unreachable
+    if not unreachable:
+        _BACKEND_BACK_AT = now_ms()
     STORE.event(
         kind="runtime.backend_unreachable" if unreachable else "runtime.backend_recovered",
         data={},
@@ -1041,6 +1052,12 @@ def _monitor_active(features: Any, statuses: dict[str, Any]) -> None:
 def _monitor_task(features: Any, statuses: dict[str, Any], task: dict[str, Any], current: int) -> None:
     busy = features._status_busy(statuses.get(task["session_id"]))
     state = str(task.get("state"))
+    unchanged = current - int(task.get("updated_at") or 0)
+    if not busy and (
+        0 <= current - _BACKEND_BACK_AT < RESUME_GRACE_MS
+        or (state == "recovering" and 0 <= unchanged < RESUME_GRACE_MS)
+    ):
+        return
     if state == "recovering":
         STORE.transition(
             task["id"],
@@ -1090,6 +1107,8 @@ def _monitor_task(features: Any, statuses: dict[str, Any], task: dict[str, Any],
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     started = int(task.get("started_at") or 0)
     accepted = int(metadata.get("dispatchAcceptedAt") or 0)
+    if not accepted and 0 <= unchanged < DISPATCH_GRACE_MS:
+        return
     baseline_usage = (
         metadata.get("usageBaseline") if isinstance(metadata.get("usageBaseline"), dict) else {}
     )
@@ -1287,19 +1306,22 @@ def worker(features: Any) -> None:
             stop.wait(0.5)
         if stop.is_set():
             return
-        STORE.prune()
-        LAST_PRUNE_AT = time.monotonic()
-        recovered = STORE.recover_inflight()
-        if recovered:
-            STORE.event(kind="runtime.recovery_scan", data={"tasks": recovered})
+        ready = False
         while not stop.is_set():
-            # Non-blocking and first: a slow backend call or a failing step
-            # below must not starve lease-scoped maintenance.
             try:
-                _schedule_maintenance()
-            except Exception:
-                pass
-            try:
+                if not ready:
+                    STORE.prune()
+                    LAST_PRUNE_AT = time.monotonic()
+                    recovered = STORE.recover_inflight()
+                    if recovered:
+                        STORE.event(kind="runtime.recovery_scan", data={"tasks": recovered})
+                    ready = True
+                # Non-blocking and first: a slow backend call or a failing step
+                # below must not starve lease-scoped maintenance.
+                try:
+                    _schedule_maintenance()
+                except Exception:
+                    pass
                 _migrate(features)
                 pending = STORE.has_tasks(states=ACTIVE_STATES | QUEUE_STATES)
                 statuses = features._status_payload() if pending else {}
@@ -1314,10 +1336,13 @@ def worker(features: Any) -> None:
                     STORE.prune()
                     LAST_PRUNE_AT = time.monotonic()
             except Exception as exc:
-                STORE.event(
-                    kind="runtime.worker_error",
-                    data={"error": f"{type(exc).__name__}: {exc}"[:1000]},
-                )
+                try:
+                    STORE.event(
+                        kind="runtime.worker_error",
+                        data={"error": f"{type(exc).__name__}: {exc}"[:1000]},
+                    )
+                except Exception:
+                    pass  # The database itself is failing; the next tick tries again.
             stop.wait(1.5)
         # A graceful handover must not recover a task while our finalizer still
         # owns it. Service managers may kill an unresponsive process explicitly.
@@ -1600,6 +1625,7 @@ def task_control(features: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 "loopReported": False,
                 "conflictReported": False,
                 "backendObservedBusy": False,
+                "dispatchAcceptedAt": None,
                 "progressRepeats": 0,
             },
         )
@@ -1653,8 +1679,7 @@ def task_control(features: Any, payload: dict[str, Any]) -> dict[str, Any]:
 def _fork(features: Any, sid: str) -> dict[str, Any]:
     value = features._data(
         features._backend_request_json(
-            "POST", f"/api/session/{quote(sid,safe='')}/fork",
-            {"boundary": {"type": "through"}}, timeout=20.0
+            "POST", f"/api/session/{quote(sid,safe='')}/fork", {}, timeout=20.0
         )
     )
     if not isinstance(value, dict) or not value.get("id"):

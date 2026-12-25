@@ -12,6 +12,7 @@ import { McpDiscovery } from "./tui/lib/mcp-discovery.js"
 import { ConfigRpc } from "./tui/lib/add-command.js"
 import { toolFabricConfig } from "./tui/lib/tool-fabric.js"
 import { syncManagedOrchestrations } from "./tui/lib/context-policy.js"
+import { readProviderBody } from "./tui/lib/pending-provider-requests.js"
 import { filterDndTools, isDndContext } from "./orchestrated-qwen.js"
 import { startEvents } from "../events.js"
 
@@ -729,10 +730,7 @@ export default {
 
     if (process.env.OPENCODE_MCP_PROFILE_EVIDENCE)
       await ctx.session.hook("http.request", async (event) => {
-        const body = await event.request
-          .clone()
-          .json()
-          .catch(() => ({}))
+        const body = await readProviderBody(event.request).catch(() => ({}))
         const tools = (body.tools || []).flatMap((tool) => tool.function?.name || tool.name || [])
         await appendFile(
           process.env.OPENCODE_MCP_PROFILE_EVIDENCE,

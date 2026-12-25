@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto"
 import { bodyChanged, capRequestBody, observeUsage } from "./tui/lib/request-budget.js"
-import { linkProviderRequest } from "./tui/lib/pending-provider-requests.js"
+import { linkProviderRequest, providerIdentity, providerInit, readProviderBody } from "./tui/lib/pending-provider-requests.js"
 import { resolveContextPolicy } from "./tui/lib/context-policy.js"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { gunzipSync, zstdDecompressSync } from "node:zlib"
 const execFileAsync = promisify(execFile)
 
 const WEB_HOST = process.env.OPENCODE_RUNTIME_PLUGIN_HOST || "127.0.0.1"
@@ -276,11 +275,12 @@ export default {
     const managedContexts = new Map()
     const contextFlights = new Map()
     const contextFailures = new Map()
+    // Keyed by providerIdentity: a later http.request hook (typed-output) may
+    // replace event.request after ours ran.
     const requests = new WeakMap()
-    // A later http.request hook (typed-output) may replace event.request after
-    // ours ran, so the response arrives with a Request we never saw. Pending
-    // trackings per session let an unambiguous miss still settle its
-    // reservation instead of leaving it charged until the root finishes.
+    // A plugin that replaces the Request without linkProviderRequest loses that
+    // identity. Pending trackings per session let an unambiguous miss still settle
+    // its reservation instead of leaving it charged until the root finishes.
     const pendingBySession = new Map()
     const track = (tracking) => {
       const set = pendingBySession.get(tracking.sessionID) ?? new Set()
@@ -450,7 +450,7 @@ export default {
         if (primary) throw error
         // Auxiliary requests must not fail a session because the policy
         // sidecar is restarting or the bind was refused: run them untracked.
-        requests.set(event.request, UNTRACKED)
+        requests.set(providerIdentity(event.request), UNTRACKED)
         warnLimited("auxiliary-bind", `${event.kind} request ran without a server binding: ${String(error?.message ?? error).slice(0, 200)}`)
         return
       }
@@ -463,7 +463,7 @@ export default {
       } catch (error) {
         if (!isBudgetExceeded(error)) throw error
         if (!primary) {
-          requests.set(event.request, UNTRACKED)
+          requests.set(providerIdentity(event.request), UNTRACKED)
           warnLimited("auxiliary-budget", `${event.kind} request ran without a budget reservation: ${String(error.message).slice(0, 200)}`)
           return
         }
@@ -480,15 +480,7 @@ export default {
         }
       }
       const original = event.request
-      const encoding = original.headers.get("content-encoding")?.trim().toLowerCase()
-      let body
-      // Native HTTP hooks run after ChatGPT request compression.
-      if (!encoding || encoding === "identity") body = await original.clone().json()
-      else {
-        const decompress = encoding === "gzip" ? gunzipSync : encoding === "zstd" ? zstdDecompressSync : null
-        if (!decompress) throw new Error(`Unsupported provider request encoding: ${encoding}`)
-        body = JSON.parse(decompress(new Uint8Array(await original.clone().arrayBuffer())).toString("utf8"))
-      }
+      const body = await readProviderBody(original)
       const capped = capRequestBody(
         body,
         allocation.maxOutputTokens,
@@ -497,22 +489,18 @@ export default {
         original.url,
       )
       // Qwen can put the entire summary in reasoning, which native compaction ignores.
-      if (event.agent === "compaction" && event.model?.providerID === "ollama" && event.model?.id?.startsWith("qwen"))
+      if (event.kind === "compaction" && event.model?.providerID === "ollama" && event.model?.id?.startsWith("qwen"))
         capped.reasoning_effort = "none"
       const tracking = { sessionID: event.sessionID, requestID }
-      requests.set(original, tracking)
+      requests.set(providerIdentity(original), tracking)
       track(tracking)
       // An unchanged body is forwarded as-is: no re-serialization of history/media.
       if (!bodyChanged(body, capped)) return
-      const headers = new Headers(original.headers)
-      headers.delete("content-length")
-      headers.delete("content-encoding")
-      const request = linkProviderRequest(original, new Request(original, { headers, body: JSON.stringify(capped) }))
-      requests.set(request, tracking)
-      event.request = request
+      event.request = linkProviderRequest(original, new Request(original, providerInit(original, JSON.stringify(capped))))
     })
     await ctx.session.hook("http.response", async (event) => {
-      let tracking = requests.get(event.request)
+      const identity = event.request && providerIdentity(event.request)
+      let tracking = requests.get(identity)
       if (tracking === UNTRACKED) return
       if (!tracking) {
         const candidates = pendingBySession.get(event.sessionID)
@@ -523,7 +511,7 @@ export default {
         warnLimited("lost-request", "provider response lost its request budget identity; usage not recorded")
         return
       }
-      requests.delete(event.request)
+      requests.delete(identity)
       tracking.settled = true
       settle(tracking)
       event.response = observeUsage(event.response, (usage, status, error) =>

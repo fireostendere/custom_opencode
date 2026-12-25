@@ -223,6 +223,17 @@ try {
   await h.emit('session.deleted', { sessionID: 'untouched-completed' })
   assert.equal(db.has(prefix + 'untouched-completed'), false, 'deletion must remove a goal that was never loaded into RAM')
 
+  // /goal typed while a turn is running: that turn is left alone, its end starts the loop.
+  const lateWakes = () => h.wakes().filter(value => value.sessionID === 'late-goal').length
+  await h.emit('session.execution.started', { sessionID: 'late-goal' })
+  await commandFor('late-goal', 'Set during a running turn')
+  await advance(0)
+  assert.equal(lateWakes(), 0, 'no second turn beside the running one')
+  await h.emit('session.execution.succeeded', { sessionID: 'late-goal' })
+  await advance(750)
+  assert.equal(lateWakes(), 1, 'the goal continues after the turn it was set in')
+  await commandFor('late-goal', 'stop')
+
   const storageGet = h.ctx.storage.get
   const deletedValue = historical('deleted', 'paused')
   db.set(prefix + 'race-delete', deletedValue)

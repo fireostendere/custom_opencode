@@ -19,18 +19,23 @@ with tempfile.TemporaryDirectory() as temp:
     root=tmp/"root"; root.mkdir(); subprocess.run(["git","init","-q",str(root)],check=True)
     subprocess.run(["git","-C",str(root),"config","user.email","smoke@example.invalid"],check=True)
     subprocess.run(["git","-C",str(root),"config","user.name","Worktree Smoke"],check=True)
+    subprocess.run(["git","-C",str(root),"config","core.autocrlf","false"],check=True)
     (root/"tracked.txt").write_text("base\n",encoding="utf-8")
+    # Windows files: a patch read in text mode loses the CR and cannot hold cp1251.
+    (root/"crlf.txt").write_bytes(b"one\r\ntwo\r\n"); (root/"cp1251.txt").write_bytes("раз\nдва\n".encode("cp1251"))
     subprocess.run(["git","-C",str(root),"add","."],check=True); subprocess.run(["git","-C",str(root),"commit","-qm","base"],check=True)
     head=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
 
     worktree=tmp/"wt1"; subprocess.run(["git","-C",str(root),"worktree","add","--detach",str(worktree),"HEAD"],stdout=subprocess.DEVNULL,check=True)
+    (worktree/"crlf.txt").write_bytes(b"one\r\nTWO\r\n"); (worktree/"cp1251.txt").write_bytes("раз\nтри\n".encode("cp1251"))
     (worktree/"tracked.txt").write_text("merged\n",encoding="utf-8"); (worktree/"new.txt").write_text("new\n",encoding="utf-8")
     (worktree/"nested").mkdir(); (worktree/"nested"/"child.txt").write_text("nested\n",encoding="utf-8")
     store=RuntimeStore(tmp/"runtime.sqlite3"); store.initialize()
     task=store.create_task(task_id="wt-task",session_id="s1",project_dir=str(worktree),text="isolated",metadata={"ownershipRoot":str(root),"worktree":str(worktree),"sandbox":"repo-write"},baseline={"head":head})
     runtime=SimpleNamespace(STORE=store)
     merged=runtime_v3_ext._worktree_merge(runtime,task,False)
-    assert merged["ok"] and set(merged["changed"])=={"tracked.txt","new.txt","nested/child.txt"}
+    assert merged["ok"] and set(merged["changed"])=={"tracked.txt","new.txt","nested/child.txt","crlf.txt","cp1251.txt"}
+    assert (root/"crlf.txt").read_bytes()==b"one\r\nTWO\r\n" and (root/"cp1251.txt").read_bytes()=="раз\nтри\n".encode("cp1251")
     assert (root/"tracked.txt").read_text(encoding="utf-8")=="merged\n"
     assert (root/"new.txt").read_text(encoding="utf-8")=="new\n"
     assert (root/"nested"/"child.txt").read_text(encoding="utf-8")=="nested\n"

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 os.environ.setdefault("OPENCODE_SERVER_PASSWORD", "test")
@@ -43,6 +44,14 @@ def main() -> None:
         expect({"action":"shell", "metadata":{"command":"pytest -q"}}, effect="ask", risk="R3", workspace=str(workspace))
         expect({"action":"shell", "resources":["rm -rf build"]}, effect="ask", risk="R3", workspace=str(workspace))
         expect({"action":"shell", "resources":["cat README.md && rm -rf build"]}, effect="ask", risk="R3", workspace=str(workspace))
+        # The engine lists every command of a compound line as its own resource.
+        expect({"action":"shell", "resources":["git status", "git push --force"]}, effect="ask", risk="R3", workspace=str(workspace))
+        expect({"action":"shell", "resources":["git status", "cat .env"]}, effect="ask", risk="R4", workspace=str(workspace))
+        # An unquoted glob reaches files the text does not name; a quoted one is a pattern.
+        for command in ("cat .e*", "cat .en?", "cat .[e]nv", "cat '.'e*", 'cat "."e*'):
+            expect({"action":"shell", "resources":[command]}, effect="ask", risk="R3", workspace=str(workspace))
+        for command in ("grep 'a.*b' README.md", 'rg "a[bc]?" src', r"grep a\*b README.md"):
+            expect({"action":"shell", "resources":[command]}, effect="allow", risk="R0", workspace=str(workspace))
         # The shell expands $VAR, braces and `--opt=/path` values after the
         # classifier has seen the literal text; none of these may stay R0.
         expect({"action":"shell", "resources":["cat $HOME/.netrc"]}, effect="ask", risk="R3", workspace=str(workspace))
@@ -60,6 +69,11 @@ def main() -> None:
             {"action":"read", "resource":"src/secret.py"},
             {"action":"read", "resources":["src/*"]},
         )
+        for effect, matches in (("allow", False), ("deny", True), ("ask", True)):
+            assert server_control.features._rule_matches(
+                {"action":"edit", "resource":"docs/*", "effect":effect},
+                {"action":"edit", "resources":["docs/a.md", "app/server.py"]},
+            ) is matches, effect
 
         # Git metadata can make server-side git run programs (fsmonitor, hooks,
         # filters, gpg): never an automatic workspace write.
@@ -177,6 +191,14 @@ def main() -> None:
         audit_path = root / "state" / "permission-audit.jsonl"
         event = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
         assert "do-not-store" not in json.dumps(event), event
+
+        # A worker thread that died is started again; automatic answers depend on it.
+        features, runs = server_control.features, []
+        with patch.object(features, "WORKER_THREAD", None), patch.object(features, "_worker", lambda: runs.append(1)):
+            for expected in (1, 2):
+                features._ensure_worker()
+                features.WORKER_THREAD.join(5)
+                assert len(runs) == expected, "a dead worker stays dead until the next restart"
 
     print("Control-plane smoke passed: R0-R2 automation + project overrides + hard R3/R4 boundary + git metadata R4 + idle scan backoff")
 

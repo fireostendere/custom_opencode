@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -318,7 +320,7 @@ with tempfile.TemporaryDirectory() as temp:
             if target.endswith("/compact") and method == "POST":
                 return {"ok": True}
             if target.endswith("/fork") and method == "POST":
-                assert (payload or {}).get("boundary", {}).get("type") in ("before", "through"), payload
+                assert payload == {}, payload  # the whole history
                 self.forks += 1
                 return {"id": f"fork-{self.forks}"}
             if "/message" in target and method == "GET":
@@ -339,6 +341,25 @@ with tempfile.TemporaryDirectory() as temp:
     legacy_index = RepoIndexer(store)
     legacy_context = ContextService(store, legacy_index)
     rag = SharedRAGService(store)
+
+    # A hung knowledge server costs one bounded wait, then turns skip it for a while.
+    lookups = []
+
+    async def hang(*args):
+        lookups.append(args)
+        await asyncio.sleep(30)
+
+    hung = SharedRAGService(store)
+    hung.TIMEOUT_SECONDS, hung._call_async = 0.05, hang
+    knowledge = SimpleNamespace(
+        _rag_runtime=lambda: {"available": True, "executable": "kb", "root": str(root)}
+    )
+    started = time.monotonic()
+    assert hung.search(knowledge, "first") is None and hung.search(knowledge, "second") is None
+    assert len(lookups) == 1 and time.monotonic() - started < 5, lookups
+    hung._retry_at = 0.0
+    assert hung.search(knowledge, "third") is None and len(lookups) == 2
+
     manager = DynamicContextManager(store, indexer, rag)
     runtime_stub = SimpleNamespace(
         REGISTRY=SimpleNamespace(

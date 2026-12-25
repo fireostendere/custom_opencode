@@ -102,6 +102,47 @@ with tempfile.TemporaryDirectory() as temp:
         assert dispatched == [second["id"]], dispatched
         second_after = store.get_task(second["id"])
         assert second_after and second_after["state"] == "submitted", second_after
+
+        def age(task_id, milliseconds):
+            with store.transaction() as db:
+                db.execute(
+                    "UPDATE tasks SET started_at=started_at-?,updated_at=updated_at-? WHERE id=?",
+                    (milliseconds, milliseconds, task_id),
+                )
+
+        def state(task_id):
+            server_runtime._monitor_active(features, {})
+            return store.get_task(task_id)["state"]
+
+        # The prompt is still being routed: a slow git snapshot is not a finished turn.
+        store.create_task(task_id="t_third", session_id=session_id, project_dir=str(project), text="next")
+        age("t_second", 5000)
+        assert state("t_second") == "submitted", "a prompt that was never sent was completed"
+        store.update_task("t_second", metadata_patch={"dispatchAcceptedAt": now_ms() - 5000})
+
+        # The engine went away and is back: it resumes its turns, so idle is not final yet.
+        server_runtime._note_backend_unreachable(True)
+        server_runtime._note_backend_unreachable(False)
+        assert state("t_second") == "submitted", "a turn the engine is resuming was completed"
+        store.transition("t_second", "recovering")
+        server_runtime._BACKEND_BACK_AT = 0
+        assert state("t_second") == "recovering", "the engine had no time to resume this turn"
+        age("t_second", server_runtime.RESUME_GRACE_MS)
+        assert state("t_second") == "paused"
+
+        # Cancelled while the route was being prepared: nothing may be sent.
+        server_runtime._dispatch_task = original_dispatch
+        original_switch, original_usage = server_runtime._switch_session, server_runtime._usage_totals
+        sent = []
+        features._send_backend_prompt = lambda *args: sent.append(args)
+        try:
+            server_runtime._usage_totals = lambda *_args: {}
+            server_runtime._switch_session = lambda _features, task: store.transition(task["id"], "cancelled") and {}
+            store.transition("t_second", "cancelled")
+            assert server_runtime._dispatch_task(features, store.get_task("t_third")) is None
+            assert sent == [] and store.get_task("t_third")["state"] == "cancelled"
+        finally:
+            server_runtime._switch_session, server_runtime._usage_totals = original_switch, original_usage
     finally:
         server_runtime.STORE = original_store
         server_runtime._finish_async = original_finish

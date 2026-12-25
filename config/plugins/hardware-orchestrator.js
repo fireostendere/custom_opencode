@@ -6,7 +6,7 @@ import {
 } from "./tui/lib/hardware-core.js"
 import { capRequestBody, normalizeUsage } from "./tui/lib/request-budget.js"
 import { budgetError, runtimeCall } from "./server-runtime-guard.js"
-import { linkProviderRequest } from "./tui/lib/pending-provider-requests.js"
+import { linkProviderRequest, providerInit, readProviderBody } from "./tui/lib/pending-provider-requests.js"
 
 const MARKER = "Custom Hardware Edition policy:"
 const CORE_TOOLS = new Set(["skill", "mcp_discover", "read", "glob", "grep", "list", "code", "codemode", "mcp", "kb", "knowledge", "diptrace", "fabric", "goal_update"])
@@ -135,13 +135,15 @@ export default {
     }))
 
     registrations.push(await ctx.session.hook("http.request", async event => {
-      if (SUPPORT.has(event.agent)) return
+      // Compaction and generate run under the session's own agent: they are no user
+      // task to route, and must not reset the state of the turn in progress.
+      if (SUPPORT.has(event.agent) || (event.kind && event.kind !== "primary")) return
       const id = event.sessionID
       if (!isHardwareLane(event)) { if (id) forget(id); return }
       if (!id) throw new Error("Hardware request lacks a session identity")
       prune()
       const original = event.request
-      const body = await original.clone().json()
+      const body = await readProviderBody(original)
       const turn = userTurn(body)
       let record = sessions.get(id)
       const continuationOnly = !turn.hasUser && turn.continuation
@@ -167,8 +169,7 @@ export default {
         throw new Error(`${target.id} does not advertise image input; refusing to route away from vision`)
       record.at = Date.now()
       // Only a provider transport skeleton is retained, never the transcript.
-      const headers = new Headers(original.headers); headers.delete("content-length")
-      record.transport = new Request(original, { headers, body: "{}" })
+      record.transport = new Request(original, providerInit(original, "{}"))
       record.parent = Object.fromEntries(Object.entries(body).filter(([key]) =>
         ["service_tier", "max_output_tokens", "max_completion_tokens", "max_tokens"].includes(key)))
       if (Object.hasOwn(body, "input")) record.parent.input = []
@@ -176,7 +177,7 @@ export default {
       // Context filtering is the normal path; filter here too without dropping
       // existing tool results or message/image payloads.
       if (routed.tools) routed.tools = filterHardwareTools(routed.tools, true)
-      event.request = linkProviderRequest(original, new Request(original, { headers, body: JSON.stringify(routed) }))
+      event.request = linkProviderRequest(original, new Request(original, providerInit(original, JSON.stringify(routed))))
     }))
 
     registrations.push(await ctx.tool.transform(tools => {
@@ -230,7 +231,7 @@ export default {
                 body = capRequestBody(body, reservation.maxOutputTokens, false, "openai", record.transport.url)
               }
               const response = await fetch(new Request(record.transport.url, {
-                method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.any(signals),
+                method: "POST", headers, body: providerInit(record.transport, JSON.stringify(body)).body, redirect: "error", signal: AbortSignal.any(signals),
               }))
               status = response.status
               const result = await readProvider(response, 14000, started)

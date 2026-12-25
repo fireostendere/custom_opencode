@@ -563,7 +563,9 @@ assert.deepEqual(receiptEvent.messages.map((message) => typeof message.content =
   assert.equal(serviceSetting('OPENCODE_FREE_ONLY_PROVIDERS', {}, resolve(dir, 'missing.json')), undefined)
   rmSync(dir, { recursive: true, force: true })
 }
-const policyModule = await import('../config/plugins/tui/lib/context-policy.js')
+// The engine evaluates local imports anew for every plugin: read what the manager
+// saved the way context-lanes does, through another copy of the module.
+const policyModule = await import('../config/plugins/tui/lib/context-policy.js?another-plugin')
 assert.equal(policyModule.resolveContextClass({ sessionID: 'managed', model: event.model }), 'bare')
 assert.equal(policyModule.managedOrchestration(event).prompt, 'Verify before completion.')
 

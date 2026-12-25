@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
 import control_plane
+from repo_services import run_git
 import server as base
 import server_projects as baseplus
 
@@ -38,7 +39,6 @@ _run_rag_probe = baseplus._run_rag_probe
 
 STATE_LOCK = threading.RLock()
 WORKER_LOCK = threading.Lock()
-WORKER_STARTED = False
 WORKER_STOP = threading.Event()
 WORKER_THREAD: threading.Thread | None = None
 MAX_REQUEST_BYTES = 12 * 1024 * 1024
@@ -467,7 +467,7 @@ def _permission_reply(request: dict[str, Any], reply: str) -> None:
     if not sid or not pid:
         return
     sid_q, pid_q = quote(sid, safe=""), quote(pid, safe="")
-    _backend_request_json("POST", f"/api/session/{sid_q}/permission/{pid_q}/reply", {"reply": reply}, timeout=10.0)
+    _backend_request_json("POST", f"/api/session/{sid_q}/permission/{pid_q}/reply", {"decision": reply}, timeout=10.0)
 
 
 def _permission_action(request: dict[str, Any]) -> str:
@@ -489,7 +489,9 @@ def _rule_matches(rule: dict[str, str], request: dict[str, Any]) -> bool:
         return False
     resources = _permission_resources(request) or ["*"]
     pattern = rule.get("resource") or "*"
-    return any(fnmatch.fnmatchcase(resource, pattern) for resource in resources)
+    # One listed resource is enough to deny or ask; an allow must cover them all.
+    match = all if rule.get("effect") == "allow" else any
+    return match(fnmatch.fnmatchcase(resource, pattern) for resource in resources)
 
 
 def _apply_permission_policies() -> None:
@@ -531,32 +533,31 @@ def _worker() -> None:
         WORKER_STOP.wait(1.5)
 
 
+def _worker_alive() -> bool:
+    return WORKER_THREAD is not None and WORKER_THREAD.is_alive()
+
+
 def _ensure_worker() -> None:
-    global WORKER_STARTED, WORKER_THREAD
-    if WORKER_STARTED:
+    """Called for every request, so a worker that died is started again."""
+    global WORKER_THREAD
+    if _worker_alive():
         return
     with WORKER_LOCK:
-        if WORKER_STARTED:
+        if _worker_alive():
             return
         WORKER_STOP.clear()
         WORKER_THREAD = threading.Thread(target=_worker, name="custom-opencode-feature-worker", daemon=True)
         WORKER_THREAD.start()
-        WORKER_STARTED = True
 
 
 def _stop_worker(timeout: float = 30.0) -> bool:
     """Stop owned background work before closing/deleting its persistent storage."""
-    global WORKER_STARTED
     with WORKER_LOCK:
         WORKER_STOP.set()
         thread = WORKER_THREAD
     if thread is not None and thread is not threading.current_thread():
         thread.join(timeout=max(0.0, timeout))
-    with WORKER_LOCK:
-        stopped = thread is None or not thread.is_alive()
-        if stopped:
-            WORKER_STARTED = False
-        return stopped
+    return thread is None or not thread.is_alive()
 
 
 def _git_path(directory: str, relative: str) -> tuple[Path, str, str]:
@@ -590,15 +591,7 @@ def _git_path(directory: str, relative: str) -> tuple[Path, str, str]:
 def _run_git(root: Path, args: list[str], input_text: str | None = None, *,
              literal: bool = False) -> subprocess.CompletedProcess[str]:
     # --literal-pathspecs: a path such as "*" must never match other files.
-    return subprocess.run(
-        ["git", *(["--literal-pathspecs"] if literal else []), "-C", str(root), *args],
-        input=input_text,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=12.0,
-        check=False,
-    )
+    return run_git(root, [*(["--literal-pathspecs"] if literal else []), *args], input_text, 12.0)
 
 
 def _git_tracked(root: Path, pathspec: str) -> bool:
@@ -769,7 +762,7 @@ class Handler(baseplus.Handler):
                     "queue": queue_snapshot(),
                     "projects": len(state.get("projects") or {}),
                     "statePath": str(_state_path()),
-                    "worker": WORKER_STARTED,
+                    "worker": _worker_alive(),
                 })
                 return
             except Exception as exc:

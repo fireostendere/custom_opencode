@@ -1,6 +1,6 @@
 import { isDndEdition } from "./orchestrated-qwen.js"
 import { startEvents } from "../events.js"
-import { createPendingProviderRequests, FALLBACK_RESET_EVENTS, providerErrorDetail } from "./tui/lib/pending-provider-requests.js"
+import { createPendingProviderRequests, FALLBACK_RESET_EVENTS, providerErrorDetail, providerInit, readProviderBody } from "./tui/lib/pending-provider-requests.js"
 
 // GPT-6 Luna "Fast" is service_tier=priority. The bundled AI SDK drops
 // providerOptions.serviceTier for model IDs it does not list as
@@ -39,7 +39,7 @@ export default {
       const original = event.request
       let body
       try {
-        body = await original.clone().json()
+        body = await readProviderBody(original)
       } catch {
         return
       }
@@ -47,9 +47,7 @@ export default {
       if ((rejected.get(model) ?? 0) > Date.now()) return
       const tiered = withServiceTier(body)
       if (tiered === body) return
-      const headers = new Headers(original.headers)
-      headers.delete("content-length")
-      const request = new Request(original, { headers, body: JSON.stringify(tiered) })
+      const request = new Request(original, providerInit(original, JSON.stringify(tiered)))
       // If the body cannot fit the fallback budget, keep the original request;
       // adding a tier without being able to undo a provider rejection is unsafe.
       if (sent.add({ ...event, request }, JSON.stringify(body), { model }, [original])) event.request = request
@@ -66,9 +64,7 @@ export default {
         const detail = await providerErrorDetail(event.response, entry.signal)
         if (!entry.body || !TIER_ERROR.test(detail)) return
         rejected.set(entry.model, Date.now() + REJECTED_MS)
-        const headers = new Headers(event.request.headers)
-        headers.delete("content-length")
-        const response = await fetch(new Request(event.request, { headers, body: entry.body,
+        const response = await fetch(new Request(event.request, { ...providerInit(event.request, entry.body),
           signal: AbortSignal.any([event.request.signal, entry.signal]) }))
         if (!entry.signal.aborted) event.response = response
         else void response.body?.cancel().catch(() => {})

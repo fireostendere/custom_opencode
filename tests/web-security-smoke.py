@@ -183,6 +183,11 @@ with tempfile.TemporaryDirectory() as temp:
         assert status == 204, status
         status, _, _ = request("GET", "/auth/session", headers=authed_headers)
         assert status == 401, status
+        # Base64 ignores junk and spare bits: a respelled copy is the same token.
+        name, _, spent = authed_headers["Cookie"].partition("=")
+        for respelled in (spent[:-1] + chr(ord(spent[-1]) + 1), spent + "!", spent + "=", "!" + spent):
+            status, _, _ = request("GET", "/auth/session", headers={**authed_headers, "Cookie": f"{name}={respelled}"})
+            assert status == 401, (respelled, status)
 
         # Revocation is persisted in RuntimeStore (SQLite/WAL), not merely kept
         # in process memory. Simulate a service restart by clearing the local

@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,17 +49,29 @@ with tempfile.TemporaryDirectory() as temp:
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     backend_hits: dict[str, int] = {}
+    chats: dict[str, str] = {}  # session id -> directory, for the delete checks
+    list_status = 200
 
     class _StubBackend(BaseHTTPRequestHandler):
         def _reply(self):
             backend_hits[self.path] = backend_hits.get(self.path, 0) + 1
-            value = (
-                {"data": {"id": "ses_web_plan", "location": {"directory": str(project)}}}
-                if self.path == "/api/session/ses_web_plan"
-                else {"data": []}
-            )
+            url = urlsplit(self.path)
+            chat = url.path.removeprefix("/api/session/")
+            wanted = parse_qs(url.query).get("directory")
+            status = 200
+            if self.path == "/api/session/ses_web_plan":
+                value = {"data": {"id": "ses_web_plan", "location": {"directory": str(project)}}}
+            elif chat in chats:
+                value = {"data": {"id": chat, "location": {"directory": chats[chat]}}}
+                if self.command == "DELETE":
+                    del chats[chat]
+            elif url.path == "/api/session" and wanted:
+                status = list_status
+                value = {"data": [{"id": key} for key, path in chats.items() if path == wanted[0]]}
+            else:
+                value = {"data": []}
             body = json.dumps(value).encode("utf-8")
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -379,6 +391,26 @@ with tempfile.TemporaryDirectory() as temp:
         finally:
             base.WEB_ROOT, base.STATIC_REVALIDATE_SECONDS = saved_static
             base._static_cache.clear()
+
+        # ---- Deleting a chat removes only a folder that nobody else uses ----
+        def folder(name: str) -> Path:
+            path = scratch / name
+            path.mkdir(parents=True)
+            (path / "work.txt").write_text("keep me\n", encoding="utf-8")
+            return path
+
+        shared, kept, own = folder("session-" + "a" * 16), folder("session-" + "b" * 16), folder("my-project")
+        chats.update(ses_a=str(shared), ses_fork=str(shared), ses_b=str(kept), ses_own=str(own))
+        assert request("DELETE", "/api/session/ses_a")[0] == 200
+        assert (shared / "work.txt").exists(), "the fork lost its files"
+        assert request("DELETE", "/api/session/ses_fork")[0] == 200
+        assert not shared.exists(), "the last chat leaves no folder behind"
+        list_status = 500
+        assert request("DELETE", "/api/session/ses_b")[0] == 200
+        assert (kept / "work.txt").exists(), "no answer about other chats means keep"
+        list_status = 200
+        assert request("DELETE", "/api/session/ses_own")[0] == 200
+        assert (own / "work.txt").exists(), "a folder the server did not create is not its to delete"
 
         # ---- Listener backlog / session-directory cache ----
         assert base.ThreadingWebServer.request_queue_size == 128

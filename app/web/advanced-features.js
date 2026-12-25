@@ -1,5 +1,5 @@
 import { toast } from './toast.js'
-import { dataOf, request } from './api.js'
+import { dataOf, getSessionDiff, getVcsDiff, request } from './api.js'
 import { escapeHtml } from './markdown.js'
 import { createAdaptivePoller, createRefreshCoalescer } from './refresh-coalescer.js'
 import { createDndWatchChip } from './dnd-watch-chip.js'
@@ -1307,7 +1307,8 @@ function patchPath(diff, patch) {
   return match ? match[1].trim() : 'diff'
 }
 function splitHunks(patch, path) {
-  const lines = String(patch || '').replace(/\r\n/g, '\n').split('\n')
+  // git compares context byte by byte: keep \r, and the final newline is not a line.
+  const lines = String(patch || '').replace(/\n$/, '').split('\n')
   const header = lines.filter((line) => line.startsWith('--- ') || line.startsWith('+++ ')).slice(-2)
   const hunks = []
   let current = null
@@ -1332,13 +1333,8 @@ function diffStats(text) {
 async function loadReview() {
   if (!state.sessionID || !state.directory || !$('gitDialog')?.open) return
   try {
-    let value = dataOf(await request(`/api/session/${encodeURIComponent(state.sessionID)}/diff`))
-    let diffs = Array.isArray(value) ? value : []
-    if (!diffs.length) {
-      const q = workspaceQuery()
-      value = dataOf(await request(`/api/vcs/diff${q ? `?${q}` : ''}`))
-      diffs = Array.isArray(value) ? value : []
-    }
+    let diffs = await getSessionDiff(state.sessionID)
+    if (!diffs.length) diffs = await getVcsDiff(state.directory)
     state.reviewDiffs = diffs.map((diff) => {
       let patch = diff?.patch || diff?.diff || ''
       if (!patch && (Object.prototype.hasOwnProperty.call(diff || {}, 'before') || Object.prototype.hasOwnProperty.call(diff || {}, 'after'))) patch = `--- before\n${diff.before || ''}\n+++ after\n${diff.after || ''}`

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import {
   HARDWARE_MODEL, ROLES, JevRouter, classify, digest, isHardwareLane,
   resolveModel, routeBody, userTurn, validatePacket, workerBody, readProvider,
@@ -38,6 +39,8 @@ const sse = (events, step = 7) => {
   } }), { headers: { 'content-type': 'text/event-stream' } })
 }
 
+const wire = (headers, bytes) => JSON.parse(headers.get('content-encoding') === 'zstd' ? zstdDecompressSync(Buffer.from(bytes)) : Buffer.from(bytes))
+
 async function harness(t, options = {}) {
   const hooks = new Map(), tools = new Map(), commands = new Map(), calls = [], aliases = new Map()
   const env = { ...process.env }, originalFetch = globalThis.fetch
@@ -47,7 +50,8 @@ async function harness(t, options = {}) {
   const rows = structuredClone(options.models || models)
   globalThis.fetch = async (request, init) => {
     const url = typeof request === 'string' || request instanceof URL ? String(request) : request.url
-    const body = JSON.parse(init?.body || await request.clone().text())
+    const sent = request instanceof Request ? request.clone() : new Request(url, init)
+    const body = wire(sent.headers, await sent.arrayBuffer())
     calls.push({ url, body, headers: new Headers(init?.headers || request.headers) })
     return options.fetcher ? options.fetcher(request, init, body) : answer()
   }
@@ -284,6 +288,26 @@ test('specialists reuse exact native transport but never credentials/history in 
   await h.consult('pcb_review', changed, { imageIndices: [0] }); assert.equal(h.calls.length, 2)
   await assert.rejects(h.consult('vision'), /original image/)
   await assert.rejects(h.consult('vision', packet(), { imageIndices: [10] }), /imageIndices/)
+})
+
+test('a ChatGPT sign-in stays in zstd; compaction under the session agent is no user turn', async t => {
+  const h = await harness(t)
+  const send = async (body, kind) => {
+    const original = new Request(endpoint, { method: 'POST', headers: { 'content-encoding': 'zstd' }, body: zstdCompressSync(Buffer.from(JSON.stringify(body))) })
+    const event = { sessionID: 's1', agent: 'build', kind, model: eventModel, request: original }
+    await h.hooks.get('http.request')(event)
+    return { original, request: event.request }
+  }
+  const { request } = await send(parent('PCB review'), 'primary')
+  assert.equal(wire(request.headers, await request.arrayBuffer()).model, 'gpt-6.2-sol')
+  for (const kind of ['compaction', 'generate', 'title']) {
+    const auxiliary = await send(parent('Summarize the conversation'), kind)
+    assert.equal(auxiliary.request, auxiliary.original, kind)
+  }
+  assert.equal((await h.status()).parentModel, 'gpt-6.2-sol', 'the turn in progress keeps its route')
+  await h.consult('design')
+  assert.equal(h.calls[0].headers.get('content-encoding'), 'zstd')
+  assert.equal(h.calls[0].body.model, 'gpt-6-luna')
 })
 
 test('new user turn invalidates exact worker cache; repeated continuation does not reset budget', async t => {

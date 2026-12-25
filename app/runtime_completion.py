@@ -149,10 +149,11 @@ def permission_preview(request: dict[str, Any], workspace: str) -> str:
         return "Прочитать данные проекта"
     if action in {"shell", "bash"}:
         command = str(
-            metadata.get("command") or metadata.get("cmd") or (resources[0] if resources else "")
+            metadata.get("command") or metadata.get("cmd") or "; ".join(resources)
         ).strip()
         try:
-            argv = shlex.split(command, posix=True)
+            # The short forms below describe one command and would hide the rest.
+            argv = shlex.split(command, posix=True) if len(resources) < 2 else []
         except ValueError:
             argv = []
         if argv and Path(argv[0]).name == "rm":

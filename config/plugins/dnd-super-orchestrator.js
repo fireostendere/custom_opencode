@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { appendFile } from "node:fs/promises"
 import { isDndEdition } from "./orchestrated-qwen.js"
-import { linkProviderRequest } from "./tui/lib/pending-provider-requests.js"
+import { linkProviderRequest, providerInit, readProviderBody } from "./tui/lib/pending-provider-requests.js"
 import { ensureRouter } from "./lazy-local-router.js"
 import { isIsolatedNarratorRole } from "./tui/lib/context-policy.js"
 
@@ -175,7 +175,7 @@ export default {
       const original = event.request
       let body = {}
       try {
-        body = await original.clone().json()
+        body = await readProviderBody(original)
       } catch {
         return
       }
@@ -192,9 +192,7 @@ export default {
         await record(event, fallback, plan.telemetry, fallback.fallback)
         routed = applyRoute(body, fallback)
       }
-      const headers = new Headers(original.headers)
-      headers.delete("content-length")
-      event.request = linkProviderRequest(original, new Request(original, { headers, body: JSON.stringify(routed) }))
+      event.request = linkProviderRequest(original, new Request(original, providerInit(original, JSON.stringify(routed))))
     })
   },
 }

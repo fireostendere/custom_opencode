@@ -92,6 +92,7 @@ def _run(cwd: Path, argv: list[str], timeout: float = 15.0) -> subprocess.Comple
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        errors="replace",
         timeout=timeout,
         check=False,
     )
@@ -1095,8 +1096,14 @@ class SandboxManager:
 
 
 class SharedRAGService:
+    # The plugin waits 15 s for the whole context: a hung knowledge server must
+    # cost neither the rest of that context nor the same wait on every turn.
+    TIMEOUT_SECONDS = 8.0  # stopping the hung process adds about two more
+    COOLDOWN_SECONDS = 60.0
+
     def __init__(self, store: RuntimeStore):
         self.store = store
+        self._retry_at = 0.0
 
     async def _call_async(self, executable: str, cwd: str, tool: str, args: dict[str, Any]) -> Any:
         from mcp import ClientSession, StdioServerParameters  # type: ignore
@@ -1134,9 +1141,16 @@ class SharedRAGService:
         cached = self.store.cache_get("shared-rag", key)
         if cached is not None:
             return cached
+        if time.monotonic() < self._retry_at:
+            return None
         try:
-            value = asyncio.run(self._call_async(str(executable), str(root), tool, args))
+            value = asyncio.run(
+                asyncio.wait_for(
+                    self._call_async(str(executable), str(root), tool, args), self.TIMEOUT_SECONDS
+                )
+            )
         except Exception as exc:
+            self._retry_at = time.monotonic() + self.COOLDOWN_SECONDS
             self.store.event(
                 kind="rag.shared_error",
                 data={"tool": tool, "error": f"{type(exc).__name__}: {exc}"[:500]},

@@ -51,6 +51,11 @@ Rate limit использует атомарное скользящее врем
 OPENCODE_ROOT_BUDGET_JSON='{"calls":128,"outputTokens":1048576,"toolAttempts":1024,"seconds":7200,"finishTokens":4096}'
 ```
 
+Бюджет считает запросы в HTTP-хуках плагинов. По умолчанию OpenCode V2 ведёт ходы
+OpenAI по WebSocket мимо этих хуков, поэтому шаблон закрепляет
+`providers.openai.settings.transport: "http"`. От этого же зависят тариф D&D,
+Hardware Edition и типизированный ответ; `verify.sh` проверяет значение.
+
 Это 128 обычных HTTP-запросов и не более одного дополнительного запроса завершения
 без инструментов, общий резерв output/reasoning, 1024 попытки инструментов и
 7200 секунд обычной работы. Состояние исчерпания сохраняется в checkpoint.
