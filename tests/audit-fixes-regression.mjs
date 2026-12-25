@@ -253,20 +253,59 @@ console.log(
   assert.equal(psQuote("x‘y‛z'"), "x‘‘y‛‛z''")
   const spawned = []
   globalThis.Bun = { spawn: (argv) => { spawned.push(argv) } }
-  let evaluate
+  let evaluate, emit
+  const events = new ReadableStream({ start(controller) { emit = (event) => controller.enqueue(event) } })
   const dispose = await notify.setup({
+    location: { directory: "/a" },
     permission: { hook: async (_name, fn) => { evaluate = fn; return { dispose: async () => {} } } },
-    event: { subscribe: () => new ReadableStream().values() },
-    session: { get: async () => ({ title: "" }) },
+    event: { subscribe: () => events.values() },
+    session: { get: async ({ sessionID }) => ({ title: "", ...(sessionID === "subagent" ? { parentID: "job" } : {}) }) },
   })
   evaluate({ sessionID: "s", action: "read", resources: ["README.md"], effect: "allow" })
   assert.equal(spawned.length, 0, "auto-allowed tool calls must not spawn powershell")
   evaluate({ sessionID: "s", action: "shell", resources: [hostile], effect: "ask" })
   assert.equal(spawned.length, 1)
   assert.ok(!spawned[0].at(-1).includes("Start-Process"))
+  // V2 ends a turn with session.execution.succeeded, and every open project sees it.
+  const now = Date.now
+  for (const [sessionID, directory, toasts] of [["job", "/a", 1], ["subagent", "/a", 0], ["job", "/b", 0]]) {
+    spawned.length = 0
+    for (const [type, later] of [["session.execution.started", 0], ["session.execution.succeeded", 120_000]]) {
+      Date.now = () => now() + later
+      emit({ type, location: { directory }, data: { sessionID } })
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    Date.now = now
+    assert.equal(spawned.length, toasts, `${sessionID} finished in ${directory}`)
+  }
   await dispose()
   delete globalThis.Bun
-  console.log("PASS notify-win: base64 text transport, typographic quotes, ask-only toasts")
+  console.log("PASS notify-win: base64 text transport, typographic quotes, ask-only toasts, one toast per finished job")
+}
+
+// qwen-quota (opt-in): the title is decorated when a turn ends.
+{
+  const saved = { fetch: globalThis.fetch, ...process.env }
+  Object.assign(process.env, { QWEN_QUOTA_PROBE_ENABLED: "1", TOKEN_PLAN_API_KEY: "fixture" })
+  globalThis.fetch = async () => Response.json({})
+  const { default: quota } = await import("../config/plugins/qwen-quota.js")
+  let emit
+  const updates = []
+  const events = new ReadableStream({ start(controller) { emit = (event) => controller.enqueue(event) } })
+  const stop = await quota.setup({
+    location: { directory: "/a" },
+    event: { subscribe: () => events.values() },
+    session: { get: async () => ({ title: "Chat" }), update: async (value) => { updates.push(value) } },
+  })
+  for (const directory of ["/b", "/a"]) {
+    emit({ type: "session.execution.succeeded", location: { directory }, data: { sessionID: "s" } })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(updates, [{ sessionID: "s", title: "Chat · Qwen OK" }])
+  stop()
+  globalThis.fetch = saved.fetch
+  for (const key of ["QWEN_QUOTA_PROBE_ENABLED", "TOKEN_PLAN_API_KEY"]) if (key in saved) process.env[key] = saved[key]; else delete process.env[key]
+  console.log("PASS qwen-quota: decorates the title once per finished turn")
 }
 
 // keep-awake: one shared keeper stays alive while any session is busy.
@@ -274,11 +313,13 @@ console.log(
   const spawned = []
   const killed = []
   globalThis.Bun = { spawn: () => { const child = { exitCode: null, signalCode: null, kill: () => { killed.push(child); child.exitCode = 0 } }; spawned.push(child); return child } }
-  const { default: keepAwake } = await import("../config/plugins/keep-awake.js")
-  let emit
-  const stream = new ReadableStream({ start(controller) { emit = (event) => controller.enqueue(event) } })
-  const stop = keepAwake.setup({ event: { subscribe: () => stream.values() } })
-  const send = async (type, sessionID) => { emit({ type, data: { sessionID } }); await new Promise((resolve) => setImmediate(resolve)) }
+  // Two open projects: two copies of the module, and both see every session.
+  const projects = [await import("../config/plugins/keep-awake.js"), await import("../config/plugins/keep-awake.js?another-project")].map(({ default: keepAwake }) => {
+    let emit
+    const stream = new ReadableStream({ start(controller) { emit = (event) => controller.enqueue(event) } })
+    return { stop: keepAwake.setup({ event: { subscribe: () => stream.values() } }), emit }
+  })
+  const send = async (type, sessionID) => { for (const { emit } of projects) emit({ type, data: { sessionID } }); await new Promise((resolve) => setImmediate(resolve)) }
   await send("session.execution.started", "a")
   await send("session.execution.started", "b")
   assert.equal(spawned.length, 1, "one shared keeper")
@@ -288,7 +329,9 @@ console.log(
   assert.equal(killed.length, 1, "released when the last busy session goes idle")
   await send("session.execution.started", "c")
   assert.equal(spawned.length, 2)
-  stop()
+  projects[0].stop()
+  assert.equal(killed.length, 1, "the other project still needs the keeper")
+  projects[1].stop()
   assert.equal(killed.length, 2, "dispose releases the keeper")
   delete globalThis.Bun
   console.log("PASS keep-awake: busy-session set")

@@ -80,13 +80,15 @@ export default {
           ? ` · Qwen exhausted→${resetAt ?? "?"}`
           : state === "ok" ? " · Qwen OK" : ""
         const title = base + suffix
-        if (title !== session.title) await ctx.session.rename({ sessionID, title })
+        if (title !== session.title) await ctx.session.update({ sessionID, title })
       } catch {}
     }
 
     void refresh()
     return startEvents(ctx, async (event) => {
-      if (event.type !== "session.idle" || !event.data?.sessionID) return
+      if (event.type !== "session.execution.succeeded" || !event.data?.sessionID) return
+      // Every open project runs this plugin and sees all sessions.
+      if (event.location && event.location.directory !== ctx.location?.directory) return
       if (Date.now() - lastProbe > (state === "exhausted" ? EXHAUSTED_MS : OK_MS)) await refresh()
       await decorate(event.data.sessionID)
     })

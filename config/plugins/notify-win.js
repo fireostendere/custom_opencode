@@ -55,13 +55,12 @@ export default {
     const busySince = new Map()
     let lastAskAt = 0
 
-    async function label(sessionID) {
-      if (!sessionID) return ""
+    async function describe(sessionID) {
       try {
         const session = await ctx.session.get({ sessionID })
-        return (session.title ?? "").slice(0, 80)
+        return { title: (session.title ?? "").slice(0, 80), subagent: Boolean(session.parentID) }
       } catch {
-        return ""
+        return { title: "" }
       }
     }
 
@@ -75,19 +74,22 @@ export default {
     })
 
     const stop = startEvents(ctx, async (event) => {
+      // Every open project runs this plugin and sees all sessions: one toast, not one per project.
+      if (event.location && event.location.directory !== ctx.location?.directory) return
       const sessionID = event.data?.sessionID
       if (event.type === "session.execution.started") {
         if (!busySince.has(sessionID)) busySince.set(sessionID, Date.now())
-      } else if (event.type === "session.idle") {
+      } else if (event.type === "session.execution.succeeded") {
         const startedAt = busySince.get(sessionID)
         busySince.delete(sessionID)
         const duration = startedAt ? Date.now() - startedAt : 0
         if (duration < IDLE_MIN_MS) return
-        const title = await label(sessionID)
+        const { title, subagent } = await describe(sessionID)
+        if (subagent) return
         toast("opencode: джоба завершилась", `${title ? `${title} · ` : ""}работала ${Math.round(duration / 60_000)} мин`)
       } else if (event.type === "session.execution.failed") {
         busySince.delete(sessionID)
-        toast("opencode: ошибка в джобе", await label(sessionID) || "сессия упала с ошибкой")
+        toast("opencode: ошибка в джобе", (await describe(sessionID)).title || "сессия упала с ошибкой")
       } else if (event.type === "session.execution.interrupted" || event.type === "session.deleted") {
         busySince.delete(sessionID)
       }

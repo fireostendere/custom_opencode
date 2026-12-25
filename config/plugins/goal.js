@@ -243,11 +243,12 @@ export default {
         running.delete(sessionID)
         return queue(async () => { await ctx.storage.remove(key(sessionID)); await notify(sessionID) })
       }
+      // Also without a goal: /goal may be set while this turn is still running.
+      if (event.type === "session.execution.started") running.add(sessionID)
       const ended = ["session.idle", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"].includes(event.type)
         && running.delete(sessionID)
       const goal = goals.get(sessionID)
       if (!goal) return
-      if (event.type === "session.execution.started") running.add(sessionID)
       const finished = ["session.idle", "session.execution.succeeded"].includes(event.type) && ended
       if (goal.status !== "active") return
       if (event.type === "session.execution.started") cancel(sessionID)
