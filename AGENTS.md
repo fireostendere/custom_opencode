@@ -8,6 +8,11 @@
 - Коммить только свои файлы, без `git add -A` по общей копии.
 - Перед PR: `bash scripts/verify.sh` (для точечных правок — профильные `tests/*-regression.*`); полностью, как в CI, — `python3 tests/matrix.py --output <папка>`. Новый файл в `tests/` подключай к `tests/matrix.py` или `scripts/verify.sh`, иначе CI упадёт. Подробно: `docs/testing.md`.
 
+## Плагины
+- Движок загружает каждому плагину свою копию локальных модулей, и так в каждом открытом проекте. Состояние, общее для плагинов или проектов, держи в `globalThis[Symbol.for('custom-opencode.…')]`. Переменную модуля видит только своя копия; в тестах под Node копия одна, поэтому ошибка там не проявится.
+- События приходят обо всех сессиях процесса. То, что делается один раз на событие (уведомление, счётчик), начинай с проверки `event.location.directory`. Конец хода — `session.execution.succeeded|failed|interrupted`; `session.idle` V2 не публикует.
+- Тело запроса к провайдеру читай и заменяй через `readProviderBody`, `providerInit` и `linkProviderRequest` из `config/plugins/tui/lib/pending-provider-requests.js`. На настоящем движке плагины проверяет `tests/api-contract-live.py`.
+
 ## Веб-клиент
 - Значения берутся из токенов `app/web/design-system.css` (`--ui-radius*`, `--ease-out`, `--line`, `--text`, `--muted`), раскрывающиеся блоки — из общего шеврона там же, иконки — маской `--icon`, как у композера. Новые литералы цветов, радиусов и кривых не заводи.
 - Модули не следят за DOM через `MutationObserver`: `app.js` сообщает о перерисовке событием `custom-opencode:rendered` (`detail.part`), остальные на него подписываются. Уведомления — только `toast` из `app/web/toast.js`.
