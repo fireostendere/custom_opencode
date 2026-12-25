@@ -396,14 +396,11 @@ def _status_payload() -> dict[str, Any] | None:
 
     An unreachable backend must not look like "every session is idle".
     """
-    for path in ("/api/session/active", "/api/session/status"):
-        try:
-            value = _data(_backend_request_json("GET", path, timeout=8.0))
-            if isinstance(value, dict):
-                return value
-        except Exception:
-            pass
-    return None
+    try:
+        value = _data(_backend_request_json("GET", "/api/session/active", timeout=8.0))
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _status_busy(value: Any) -> bool:
@@ -420,21 +417,7 @@ def _status_busy(value: Any) -> bool:
 
 def _send_backend_prompt(session_id: str, text: str, files: list[Any]) -> Any:
     target = f"/api/session/{quote(session_id, safe='')}/prompt"
-    attempts = (
-        {"text": text, "files": files, "resume": True},
-        {"prompt": {"text": text, "files": files}, "delivery": "immediate"},
-        {"prompt": {"text": text, "files": files}, "delivery": "steer"},
-        {"text": text, "files": files, "delivery": "steer"},
-    )
-    last: Exception | None = None
-    for body in attempts:
-        try:
-            return _backend_request_json("POST", target, body, timeout=30.0)
-        except BackendHTTPError as exc:
-            last = exc
-            if exc.status not in (400, 404, 405, 422):
-                raise
-    raise last or RuntimeError("prompt API unavailable")
+    return _backend_request_json("POST", target, {"text": text, "files": files, "resume": True}, timeout=30.0)
 
 
 def _dispatch_one_queue_item(session_id: str, status: dict[str, Any]) -> None:
@@ -471,18 +454,11 @@ def _dispatch_one_queue_item(session_id: str, status: dict[str, Any]) -> None:
 
 
 def _permission_requests(directory: str) -> list[dict[str, Any]]:
-    targets = (
-        _workspace_target("/api/permission/request", directory),
-        _workspace_target("/api/permission", directory),
-    )
-    for target in targets:
-        try:
-            value = _data(_backend_request_json("GET", target, timeout=8.0))
-            if isinstance(value, list):
-                return [row for row in value if isinstance(row, dict)]
-        except Exception:
-            continue
-    return []
+    try:
+        value = _data(_backend_request_json("GET", _workspace_target("/api/permission/request", directory), timeout=8.0))
+    except Exception:
+        return []
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
 def _permission_reply(request: dict[str, Any], reply: str) -> None:
@@ -491,18 +467,7 @@ def _permission_reply(request: dict[str, Any], reply: str) -> None:
     if not sid or not pid:
         return
     sid_q, pid_q = quote(sid, safe=""), quote(pid, safe="")
-    try:
-        _backend_request_json("POST", f"/api/session/{sid_q}/permission/{pid_q}/reply", {"reply": reply}, timeout=10.0)
-        return
-    except BackendHTTPError as exc:
-        if exc.status not in (400, 404, 405, 422):
-            raise
-    _backend_request_json(
-        "POST",
-        f"/api/session/{sid_q}/permissions/{pid_q}",
-        {"response": "reject" if reply == "reject" else "once", "remember": False},
-        timeout=10.0,
-    )
+    _backend_request_json("POST", f"/api/session/{sid_q}/permission/{pid_q}/reply", {"reply": reply}, timeout=10.0)
 
 
 def _permission_action(request: dict[str, Any]) -> str:

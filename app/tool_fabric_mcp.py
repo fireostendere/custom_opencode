@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import sys
 
 import anyio
 from jsonschema import Draft202012Validator

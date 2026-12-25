@@ -137,7 +137,6 @@ for marker in (
     "state.orchestrationRefreshSeq === refreshSeq",
     "const refreshSeq = ++state.planRefreshSeq",
     "state.planRefreshSeq === refreshSeq",
-    "if (current() && [404,405].includes(error.status)) state.childrenTransport = 'unsupported'",
     "try { statuses = dataOf(await request('/api/session/active')) || {}; if (!current()) return } catch {}\n  if (!current()) return",
     "if (!sameSession()) return\n      if (!state.activityItems.length)",
     "state.activityHydrated = true\n    }).catch(() => {})",

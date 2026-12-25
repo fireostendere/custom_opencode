@@ -5,10 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import secrets
 import threading
 import time
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 import dnd_watch
 import github_workflow
@@ -47,30 +46,11 @@ _revoked_tokens: dict[str, float] = {}
 _REVOCATION_NAMESPACE = "web-auth-revoked"
 
 
-def _file_parts(files: list[object]) -> list[dict[str, object]]:
-    parts: list[dict[str, object]] = []
-    for item in files:
-        if not isinstance(item, dict):
-            continue
-        url = item.get("uri") or item.get("url")
-        if not isinstance(url, str) or not url:
-            continue
-        part: dict[str, object] = {"type": "file", "url": url}
-        if item.get("name"):
-            part["filename"] = str(item["name"])
-        if item.get("mime"):
-            part["mime"] = str(item["mime"])
-        parts.append(part)
-    return parts
-
-
 def _send_with_project_context(session_id: str, text: str, files: list[object]) -> object:
-    """Prefer async prompt with native compaction, shared RAG and checkpoint-aware resume."""
+    """Send through the native prompt route, continuing from a checkpoint when one is due."""
+    # Context and project policy are compiled in the native request hook: do not
+    # persist them as another user message here.
     directory = features._session_directory(session_id)
-    settings = features.project_settings(directory)
-    instructions = str(settings.get("instructions") or "").strip()
-    # Context is compiled in the native request hook. Do not persist its snapshot
-    # as another user message or duplicate project policy in the request body.
     effective_text, effective_files, resume = runtime_resume.continuation_payload(
         runtime.STORE, session_id, text, list(files)
     )
@@ -82,19 +62,7 @@ def _send_with_project_context(session_id: str, text: str, files: list[object]) 
             project_dir=directory,
             data=resume,
         )
-    target = f"/api/session/{quote(session_id, safe='')}/prompt_async"
-    parts: list[dict[str, object]] = []
-    if effective_text:
-        parts.append({"type": "text", "text": effective_text})
-    parts.extend(_file_parts(effective_files))
-    body: dict[str, object] = {"parts": parts}
-    try:
-        return features._backend_request_json("POST", target, body, timeout=30.0)
-    except features.BackendHTTPError as exc:
-        if exc.status not in (404, 405):
-            raise
-    # Both paths pass through the same native context/policy hook. Validation,
-    # authentication failures and ambiguous timeouts must never be resubmitted.
+    # Failures and ambiguous timeouts surface to the queue; they are never resubmitted here.
     return _ORIGINAL_SEND(session_id, effective_text, effective_files)
 
 

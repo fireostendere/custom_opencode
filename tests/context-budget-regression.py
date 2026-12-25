@@ -65,11 +65,10 @@ with tempfile.TemporaryDirectory() as temp:
             self.calls.append((method,target,payload))
             if target.endswith("/context") and method=="GET": return self.context_rows
             if target.endswith("/compact") and method=="POST": return {"ok":True}
-            if target.endswith("/summarize") and method=="POST": return {"ok":True}
             if method=="POST" and "/form" in target:
                 self.next_form+=1; fid=str((payload or {}).get("id") or f"frm_{self.next_form}"); self.forms[fid]={"status":"pending"}; return {"data":{"id":fid}}
-            if method=="GET" and target.endswith("/state"):
-                return {"data":self.forms[target.split("/")[-2]]}
+            if method=="GET" and target.split("/")[-2]=="form":
+                fid=target.split("/")[-1]; return {"data":{"id":fid,"state":self.forms[fid]}}
             raise RuntimeError((method,target,payload))
 
     def make_runtime(policy=None,st=None):

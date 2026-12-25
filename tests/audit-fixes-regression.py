@@ -2,7 +2,6 @@
 """Offline behavioral acceptance for audit fixes; no provider inference."""
 from __future__ import annotations
 import ast
-import json
 import os
 from pathlib import Path
 import sys
@@ -307,42 +306,25 @@ class Fixes(unittest.TestCase):
             if isinstance(n, ast.FunctionDef) and n.name == "_send_with_project_context"
         )
 
-        class HTTPError(Exception):
-            def __init__(self, status):
-                self.status = status
-
         sent = []
-        fallback = []
-        features = SimpleNamespace(
-            _session_directory=lambda s: self.temp.name,
-            project_settings=lambda d: {"instructions": "POLICY"},
-            BackendHTTPError=HTTPError,
-        )
-        features._backend_request_json = lambda method, path, body, **kw: sent.append(body)
         ns = {
-            "features": features,
+            "features": SimpleNamespace(_session_directory=lambda s: self.temp.name),
             "runtime": SimpleNamespace(STORE=None),
-            "runtime_resume": SimpleNamespace(continuation_payload=lambda *a: (a[2], [], None)),
-            "quote": lambda s, **kw: s,
-            "_file_parts": lambda x: [],
-            "_ORIGINAL_SEND": lambda *a: fallback.append(a),
+            "runtime_resume": SimpleNamespace(continuation_payload=lambda *a: (a[2], a[3], None)),
+            "_ORIGINAL_SEND": lambda *a: sent.append(a),
         }
         exec(compile(ast.Module(body=[node], type_ignores=[]), "web-function", "exec"), ns)
-        for _ in range(50):
+        ns["_send_with_project_context"]("s", "user text", [{"uri": "file:///x"}])
+        self.assertEqual(sent, [("s", "user text", [{"uri": "file:///x"}])])
+
+        def failing(*args):
+            sent.append(args)
+            raise TimeoutError
+
+        ns["_ORIGINAL_SEND"] = failing
+        with self.assertRaises(TimeoutError):
             ns["_send_with_project_context"]("s", "user text", [])
-        self.assertTrue(
-            all(body == {"parts": [{"type": "text", "text": "user text"}]} for body in sent)
-        )
-        for status in (400, 401, 422, 500):
-            features._backend_request_json = lambda *a, **kw: (_ for _ in ()).throw(
-                HTTPError(status)
-            )
-            with self.assertRaises(HTTPError):
-                ns["_send_with_project_context"]("s", "user text", [])
-        self.assertEqual(fallback, [])
-        features._backend_request_json = lambda *a, **kw: (_ for _ in ()).throw(HTTPError(404))
-        ns["_send_with_project_context"]("s", "user text", [])
-        self.assertEqual(fallback, [("s", "user text", [])])
+        self.assertEqual(len(sent), 2, "an ambiguous failure must not be resubmitted")
 
     def test_audit_20261110_boundaries(self):
         import control_plane

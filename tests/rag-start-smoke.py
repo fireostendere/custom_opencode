@@ -35,7 +35,7 @@ def fake_backend(method, target, body=None, timeout=0):
     if method == "GET":
         return {"data": workspaces[directory]}
     assert method == "POST" and "/connect" in target, (method, target)
-    name = target.split("/api/mcp/")[1].split("/connect")[0]
+    name = target.split("/api/experimental/mcp/")[1].split("/connect")[0]
     for server in workspaces[directory]:
         if server["name"] == name:
             server["status"] = {"status": "connected"}
@@ -46,7 +46,7 @@ server_rag.plus._data = lambda payload: payload.get("data")
 pcb = server_rag._connect_rag("/tmp/pcb")
 assert pcb["ok"] is True and pcb["action"] == "connected", pcb
 assert [m for m, t in requests if m != "GET"] == ["POST"]
-assert any("/api/mcp/engineering_kb/connect" in t for _, t in requests)
+assert any("/api/experimental/mcp/engineering_kb/connect" in t for _, t in requests)
 requests.clear()
 table = server_rag._connect_rag("/tmp/table")
 assert table["ok"] is True and table["action"] == "already-connected" and list(table["servers"]) == ["dnd"], table

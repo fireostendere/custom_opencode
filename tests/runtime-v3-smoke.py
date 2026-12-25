@@ -317,8 +317,6 @@ with tempfile.TemporaryDirectory() as temp:
                 return [{"type": "message", "text": "z" * 450000}]
             if target.endswith("/compact") and method == "POST":
                 return {"ok": True}
-            if target.endswith("/summarize") and method == "POST":
-                return {"ok": True}
             if target.endswith("/fork") and method == "POST":
                 assert (payload or {}).get("boundary", {}).get("type") in ("before", "through"), payload
                 self.forks += 1
@@ -334,8 +332,6 @@ with tempfile.TemporaryDirectory() as temp:
                 return {"kb": {"status": "connected"}}
             if target == "/api/mcp/resource":
                 return [{"uri": "kb://status"}]
-            if target in {"/api/experimental/tool/ids", "/experimental/tool/ids"}:
-                return ["execute"]
             raise RuntimeError((method, target, payload))
 
     fake = FakeFeatures()

@@ -183,15 +183,12 @@ def _worktree_merge(runtime:Any,task:dict[str,Any],cleanup:bool=False)->dict[str
 
 
 def mcp_snapshot(runtime:Any,v3mod:Any,features:Any,directory:str)->dict[str,Any]:
-    v3=v3mod.instance(runtime,features); status=resources=tool_ids=None
+    v3=v3mod.instance(runtime,features); status=resources=None
     try: status=features._data(features._backend_request_json("GET",features._workspace_target("/api/mcp",directory),timeout=10.))
     except Exception as exc: status={"error":f"{type(exc).__name__}: {exc}"}
     try: resources=features._data(features._backend_request_json("GET",features._workspace_target("/api/mcp/resource",directory),timeout=10.))
     except Exception: pass
-    for endpoint in ("/api/experimental/tool/ids","/experimental/tool/ids"):
-        try: tool_ids=features._data(features._backend_request_json("GET",features._workspace_target(endpoint,directory),timeout=8.)); break
-        except Exception: pass
-    return {"ok":True,"status":status,"resources":resources,"toolIDs":tool_ids,"codeMode":True,"lazyLoading":True,"centralPolicy":True,"rateLimitPerMinute":int(os.environ.get("OPENCODE_MCP_RATE_LIMIT","120")),"secretBroker":v3.secrets.snapshot(),"credentialsExposed":False}
+    return {"ok":True,"status":status,"resources":resources,"codeMode":True,"lazyLoading":True,"centralPolicy":True,"rateLimitPerMinute":int(os.environ.get("OPENCODE_MCP_RATE_LIMIT","120")),"secretBroker":v3.secrets.snapshot(),"credentialsExposed":False}
 
 
 def handle_get(handler:Any,parsed:Any,runtime:Any,v3mod:Any,features:Any)->bool:

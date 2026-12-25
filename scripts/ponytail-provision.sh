@@ -144,7 +144,7 @@ ponytail_provision() {
     # This is a new private staging checkout, so creating main at the reviewed
     # pin is safe and leaves the managed checkout attached to main.
     git -C "$staging" checkout --quiet -B "$branch" "$pin"
-    if ! git -C "$staging" status --porcelain | grep -q .; then
+    if [[ -z "$(git -C "$staging" status --porcelain)" ]]; then
       mv -- "$staging" "$checkout"
     else
       rm -rf "$staging"

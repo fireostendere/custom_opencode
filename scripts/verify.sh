@@ -609,3 +609,4 @@ print(f"Verification passed; Build-only web + native TUI Plan + dedicated Qwen/S
 PY
 
 "$PYTHON3" "$ROOT/tests/branch-protection-regression.py"
+"$PYTHON3" "$ROOT/tests/api-routes-regression.py"

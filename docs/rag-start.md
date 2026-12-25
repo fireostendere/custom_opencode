@@ -24,7 +24,7 @@
 7. если local loopback Qdrant остановлен — разрешено поднять только фиксированный Compose service `qdrant`;
 8. проверить непустой registry/corpus и существование Qdrant collection;
 9. только после успешного preflight сделать один локальный retrieval smoke (`DipTrace PCB layout`);
-10. `POST /api/mcp/<server>/connect` для каждого найденного, но не connected RAG server этого workspace (новых серверов не добавляет);
+10. `POST /api/experimental/mcp/<server>/connect` для каждого найденного, но не connected RAG server этого workspace (новых серверов не добавляет);
 11. дождаться `connected` в bounded window;
 12. independent MCP probe: initialization, `list_tools`, `knowledge_status`;
 13. проверить required tools.
@@ -75,7 +75,7 @@ Server использует mutex: одновременно выполняетс
 - запускать второй standalone `knowledge-mcp` daemon;
 - принимать browser-provided raw project directory;
 - зацикливаться на бесконечных retries;
-- добавлять MCP server в workspace (`PUT /api/mcp/...`) или менять runtime config: где RAG нужен, его объявляет проектный конфиг/плагин.
+- добавлять MCP server в workspace (`PUT /api/experimental/mcp/...`) или менять runtime config: где RAG нужен, его объявляет проектный конфиг/плагин.
 
 ## Runtime ownership
 

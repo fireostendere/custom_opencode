@@ -303,7 +303,7 @@ class ExecutionLedger:
         if not form_id:
             return
         try:
-            ExecutionLedger._form(features, "POST", f"/api/session/{session_id}/form/{form_id}/cancel", {})
+            ExecutionLedger._form(features, "DELETE", f"/api/session/{session_id}/form/{form_id}")
         except Exception:
             pass
 
@@ -380,9 +380,9 @@ class ExecutionLedger:
                     self._cancel_form(features, session_id, form_id)
                 return {"state": "expired", "granted": False, "formID": form_id}
             try:
-                remote = self._form(features, "GET", f"/api/session/{session_id}/form/{form_id}/state")
-                status = str((remote or {}).get("status") or "")
-                answer = (remote or {}).get("answer") or {}
+                remote = self._form(features, "GET", f"/api/session/{session_id}/form/{form_id}")["state"]
+                status = str(remote.get("status") or "")
+                answer = remote.get("answer") or {}
                 new_state = "approved" if status == "answered" and answer.get("decision") == "approve" else "denied" if status in {"answered", "cancelled"} else "pending"
                 with self.store.transaction() as db:
                     db.execute("UPDATE budget_approvals SET state=?,updated_at=? WHERE subject=? AND kind=? AND proposal_json=? AND state='pending'", (new_state, now_ms(), subject, kind, encoded))

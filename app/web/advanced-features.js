@@ -21,7 +21,6 @@ const state = {
   questionSource: '',
   questionActionPending: false,
   questionDeferred: null,
-  questionTransport: 'unknown',
   questionRevision: 0,
   questionRefreshSeq: 0,
   queueRefreshSeq: 0,
@@ -30,7 +29,6 @@ const state = {
   questionSelection: [],
   pendingPermission: null,
   children: [],
-  childrenTransport: 'unknown',
   childDetails: new Map(),
   orchestrationStatuses: {},
   plan: null,
@@ -196,13 +194,11 @@ function selectSessionState(id) {
   state.questionSource = ''
   state.questionActionPending = false
   state.questionDeferred = null
-  state.questionTransport = 'unknown'
   state.questionRevision += 1
   state.questionRefreshSeq += 1
   state.questionSelection = []
   state.pendingPermission = null
   state.children = []
-  state.childrenTransport = 'unknown'
   state.childDetails.clear()
    state.orchestrationStatuses = {}
    state.plan = null
@@ -594,7 +590,6 @@ export function normalizeQuestionRequest(raw, fallbackSessionID = state.sessionI
       formID,
       requestID,
       sessionID: String(candidate.sessionID || raw.sessionID || fallbackSessionID || ''),
-      transport: 'form',
       title: String(candidate.title || 'Нужен ввод'),
       raw,
       questions: fields.map((field, index) => {
@@ -616,30 +611,7 @@ export function normalizeQuestionRequest(raw, fallbackSessionID = state.sessionI
       }),
     }
   }
-  const questions = Array.isArray(candidate.questions) ? [...candidate.questions] : Array.isArray(candidate.question) ? [...candidate.question] : []
-  if (!questions.length && candidate.question && typeof candidate.question === 'string') {
-    questions.push({ question:candidate.question, header:candidate.header, options:candidate.options, multiple:candidate.multiple, custom:candidate.custom })
-  }
-  if (!questions.length) return null
-  const requestID = String(candidate.requestID || raw.requestID || candidate.id || raw.id || '')
-  return {
-    id: requestID,
-    requestID,
-    sessionID: String(candidate.sessionID || raw.sessionID || fallbackSessionID || ''),
-    transport: 'question',
-    title: String(candidate.title || ''),
-    raw,
-    questions: questions.map((question, index) => ({
-      key: String(question?.key || `question_${index + 1}`),
-      header: String(question?.header || `Вопрос ${index + 1}`),
-      question: String(question?.question || question?.text || ''),
-      type: 'string',
-      required: true,
-      custom: question?.custom !== false,
-      multiple: Boolean(question?.multiple),
-      options: normalizeQuestionOptions(question?.options),
-    })),
-  }
+  return null
 }
 export function questionSelectionFor(request) {
   return (request?.questions || []).map((question) => {
@@ -660,30 +632,8 @@ function inSessionFamily(id) { return Boolean(id) && (id === state.sessionID || 
 async function questionRequests() {
   if (!state.sessionID) return []
   const q = workspaceQuery()
-  if (state.questionTransport !== 'question' && state.questionTransport !== 'unsupported') {
-    try {
-      const value = dataOf(await request(`/api/form/request${q ? `?${q}` : ''}`))
-      state.questionTransport = 'form'
-      return Array.isArray(value) ? value.map((item) => normalizeQuestionRequest(item)).filter((item) => item && inSessionFamily(item.sessionID)) : []
-    } catch (error) {
-      if (![404,405].includes(error.status)) {
-        console.debug('form endpoint', error)
-        return []
-      }
-      state.questionTransport = 'question'
-    }
-  }
-  if (state.questionTransport !== 'unsupported') {
-    try {
-      const value = dataOf(await request(`/api/question${q ? `?${q}` : ''}`))
-      state.questionTransport = 'question'
-      return Array.isArray(value) ? value.map((item) => normalizeQuestionRequest(item)).filter((item) => item && inSessionFamily(item.sessionID)) : []
-    } catch (error) {
-      if (![404,405].includes(error.status)) console.debug('question endpoint', error)
-      else state.questionTransport = 'unsupported'
-    }
-  }
-  return []
+  const value = dataOf(await request(`/api/form${q ? `?${q}` : ''}`))
+  return Array.isArray(value) ? value.map((item) => normalizeQuestionRequest(item)).filter((item) => item && inSessionFamily(item.sessionID)) : []
 }
 function refreshQuestions(force = false) { return questionRefresh(() => refreshQuestionsNow(), force) }
 async function refreshQuestionsNow() {
@@ -775,30 +725,15 @@ export function formQuestionValue(question, selection) {
   return value
 }
 export function questionAnswers(request = state.question, selections = state.questionSelection) {
-  if (request?.transport === 'form') {
-    const answer = {}
-    request.questions.forEach((question, index) => {
-      const value = formQuestionValue(question, selections[index])
-      if (value !== undefined) answer[question.key] = value
-    })
-    return answer
-  }
-  return (request?.questions || []).map((question, index) => {
-    const selection = selections[index] || { selected:new Set(), custom:'' }
-    const values = [...(selection.selected || [])]
-    const custom = String(selection.custom || '').trim()
-    if (custom) {
-      if (!question.multiple) return [custom]
-      if (!values.includes(custom)) values.push(custom)
-    }
-    return values
+  const answer = {}
+  ;(request?.questions || []).forEach((question, index) => {
+    const value = formQuestionValue(question, selections[index])
+    if (value !== undefined) answer[question.key] = value
   })
+  return answer
 }
 export function questionAnswersMissing(answers, request = state.question) {
-  if (request?.transport === 'form') {
-    return request.questions.some((question) => question.required && !Object.prototype.hasOwnProperty.call(answers, question.key))
-  }
-  return answers.some((row) => !row.length)
+  return (request?.questions || []).some((question) => question.required && !Object.prototype.hasOwnProperty.call(answers, question.key))
 }
 async function submitQuestion() {
   if (!state.question || state.questionActionPending) return
@@ -806,16 +741,10 @@ async function submitQuestion() {
   const requestKey = state.questionKey
   const answers = questionAnswers(requestRow, state.questionSelection)
   if (questionAnswersMissing(answers, requestRow)) { toast('Нужно ответить на каждый вопрос'); return }
-  const qid = requestRow.formID || requestRow.requestID || requestRow.id
-  const q = workspaceQuery()
   state.questionActionPending = true
   try {
     const sid = encodeURIComponent(requestRow.sessionID || state.sessionID)
-    const target = requestRow.transport === 'form'
-      ? `/api/session/${sid}/form/${encodeURIComponent(qid)}/reply`
-      : `/api/question/${encodeURIComponent(qid)}/reply${q ? `?${q}` : ''}`
-    const body = requestRow.transport === 'form' ? { answer:answers } : { answers }
-    await request(target, { method:'POST', body:JSON.stringify(body) })
+    await request(`/api/session/${sid}/form/${encodeURIComponent(requestRow.id)}/reply`, { method:'POST', body:JSON.stringify({ answer:answers }) })
     if (state.questionKey !== requestKey) {
       state.questionActionPending = false
       flushDeferredQuestion()
@@ -837,15 +766,10 @@ async function rejectQuestion() {
   if (!state.question || state.questionActionPending) return
   const requestRow = state.question
   const requestKey = state.questionKey
-  const qid = requestRow.formID || requestRow.requestID || requestRow.id
-  const q = workspaceQuery()
   state.questionActionPending = true
   try {
     const sid = encodeURIComponent(requestRow.sessionID || state.sessionID)
-    const target = requestRow.transport === 'form'
-      ? `/api/session/${sid}/form/${encodeURIComponent(qid)}/cancel`
-      : `/api/question/${encodeURIComponent(qid)}/reject${q ? `?${q}` : ''}`
-    await request(target, { method:'POST', body:'{}' })
+    await request(`/api/session/${sid}/form/${encodeURIComponent(requestRow.id)}`, { method:'DELETE' })
     if (state.questionKey !== requestKey) {
       state.questionActionPending = false
       flushDeferredQuestion()
@@ -866,8 +790,8 @@ async function rejectQuestion() {
 
 function handleQuestionEvent(payload) {
   const type = String(payload?.type || '')
-  const asked = ['question.asked', 'question.v2.asked', 'form.asked', 'form.created', 'form.requested'].includes(type)
-  const settled = ['question.replied', 'question.rejected', 'question.v2.replied', 'question.v2.rejected', 'form.replied', 'form.rejected', 'form.cancelled'].includes(type)
+  const asked = type === 'form.created'
+  const settled = ['form.replied', 'form.cancelled'].includes(type)
   if (!asked && !settled) return
   const data = payload.properties || payload.data || {}
   const candidate = data.form || data.request || data
@@ -1100,23 +1024,13 @@ async function refreshOrchestrationNow() {
   const sameSession = () => state.sessionID === sessionID && state.orchestrationRevision === revision
   const current = () => sameSession() && state.orchestrationRefreshSeq === refreshSeq
   let children = []
-  if (state.childrenTransport !== 'unsupported') {
-    try {
-      const value = dataOf(await request(`/api/session/${encodeURIComponent(sessionID)}/children`))
-      if (!current()) return
-      state.childrenTransport = 'supported'
-      if (Array.isArray(value)) children = value
-    } catch (error) {
-      if (current() && [404,405].includes(error.status)) state.childrenTransport = 'unsupported'
-    }
-  }
-  // The native V2 server has no /children route (404). app.js already keeps the
-  // full session list fresh (session.created/deleted events), so use it instead
-  // of scanning 200 sessions on every refresh (~12 requests/min while running).
+  // app.js already keeps the full session list fresh (session.created/deleted
+  // events), so use it instead of scanning 200 sessions on every refresh
+  // (~12 requests/min while running).
   const knownSessions = window.CustomOpenCodeControls?.sessions?.()
-  if (!children.length && Array.isArray(knownSessions) && knownSessions.length) {
+  if (Array.isArray(knownSessions) && knownSessions.length) {
     children = knownSessions.filter((item) => item?.parentID === sessionID)
-  } else if (!children.length && state.childrenTransport !== 'supported') {
+  } else {
     try {
       const value = dataOf(await request('/api/session?limit=200&order=desc'))
       if (!current()) return

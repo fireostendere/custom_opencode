@@ -43,9 +43,7 @@ export async function getSession(sessionID) {
 
 export async function sessionStatuses() {
   try { return dataOf(await request('/api/session/active')) }
-  catch {
-    try { return dataOf(await request('/api/session/status')) } catch { return null }
-  }
+  catch { return null }
 }
 
 export async function createSession({ directory, title, agent, model }) {
@@ -208,9 +206,6 @@ export async function switchModel(sessionID, model) {
 }
 
 const pendingPrompts = new Map()
-const unsupportedPromptShape = (error) =>
-  [404, 405].includes(error.status) ||
-  ([400, 422].includes(error.status) && /unsupported (?:shape|format)|missing (?:key|field|property).*(?:prompt|text)|expected.*(?:prompt|text)/i.test(error.message))
 export function isPromptPending(sessionID) { return pendingPrompts.has(sessionID) }
 export async function sendPrompt(session, input) {
   pendingPrompts.set(session.id, (pendingPrompts.get(session.id) || 0) + 1)
@@ -221,75 +216,21 @@ export async function sendPrompt(session, input) {
   }
 }
 async function sendPromptNow(session, { text, files = [], delivery = 'normal' }) {
-  const id = encodeURIComponent(session.id)
-  const mode = delivery === 'queue' ? 'queue' : 'steer'
-  let lastFormatError
-
-  // Current OpenCode V2 contract.
-  try {
-    const body = { text, files }
-    if (delivery === 'normal') body.resume = true
-    else body.delivery = mode
-    return await request(`/api/session/${id}/prompt`, {
-      method: 'POST',
-      body: JSON.stringify(body),
-    })
-  } catch (error) {
-    if (!unsupportedPromptShape(error)) throw error
-    lastFormatError = error
-  }
-
-  // Compatibility with the V2 build this repository originally targeted.
-  try {
-    return await request(`/api/session/${id}/prompt`, {
-      method: 'POST',
-      body: JSON.stringify({ prompt: { text, files }, delivery: mode }),
-    })
-  } catch (error) {
-    if (!unsupportedPromptShape(error)) throw error
-    lastFormatError = error
-  }
-
-  // Legacy async prompt fallback. File attachments are not silently discarded.
-  if (!files.length) {
-    try {
-      const parts = text ? [{ type: 'text', text }] : []
-      return await request(`/api/session/${id}/prompt_async`, {
-        method: 'POST',
-        body: JSON.stringify({
-          agent: session.agent,
-          model: session.model,
-          parts,
-          delivery: mode,
-        }),
-      })
-    } catch (error) {
-      if (!unsupportedPromptShape(error)) throw error
-      lastFormatError = error
-    }
-  }
-
-  if (lastFormatError && mode === 'queue') lastFormatError.unsupportedDelivery = true
-  throw lastFormatError || new Error('Prompt API is unavailable')
+  const body = { text, files }
+  if (delivery === 'normal') body.resume = true
+  else body.delivery = delivery === 'queue' ? 'queue' : 'steer'
+  return request(`/api/session/${encodeURIComponent(session.id)}/prompt`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }
 
 export async function abortSession(sessionID) {
-  const id = encodeURIComponent(sessionID)
-  try { return await request(`/api/session/${id}/interrupt?resume=false`, { method: 'POST', body: '{}' }) }
-  catch (error) {
-    if (error.status !== 404) throw error
-    return request(`/api/session/${id}/abort`, { method: 'POST', body: '{}' })
-  }
+  return request(`/api/session/${encodeURIComponent(sessionID)}/interrupt?resume=false`, { method: 'POST', body: '{}' })
 }
 
 export async function renameSession(sessionID, title) {
-  const id = encodeURIComponent(sessionID)
-  try {
-    return dataOf(await request(`/api/session/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }))
-  } catch (error) {
-    if (![404, 405].includes(error.status)) throw error
-    return dataOf(await request(`/api/session/${id}/rename`, { method: 'POST', body: JSON.stringify({ title }) }))
-  }
+  return dataOf(await request(`/api/session/${encodeURIComponent(sessionID)}`, { method: 'PATCH', body: JSON.stringify({ title }) }))
 }
 
 export async function forkSession(sessionID, messageID) {
@@ -313,13 +254,10 @@ export async function getVcs(directory) {
 
 export async function getFileStatus(directory) {
   const q = locationParams(directory)
-  for (const endpoint of ['/api/vcs/status', '/api/file/status']) {
-    try {
-      const value = dataOf(await request(`${endpoint}?${q}`))
-      if (Array.isArray(value)) return value
-    } catch {}
-  }
-  return []
+  try {
+    const value = dataOf(await request(`/api/vcs/status?${q}`))
+    return Array.isArray(value) ? value : []
+  } catch { return [] }
 }
 
 export async function getVcsDiff(directory) {
@@ -338,9 +276,10 @@ export async function getSessionDiff(sessionID) {
 }
 
 export async function getFileContent(directory, path) {
-  const q = locationParams(directory)
-  q.set('path', path)
-  return dataOf(await request(`/api/file/content?${q}`))
+  // The engine serves raw bytes: request() would parse a .json file instead of showing it.
+  const response = await fetch(`/api/fs/read/${String(path).split('/').map(encodeURIComponent).join('/')}?${locationParams(directory)}`)
+  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`)
+  return response.text()
 }
 
 export async function getClientConfig() {

@@ -7,7 +7,6 @@ import json
 import os
 from statistics import median
 import time
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 
