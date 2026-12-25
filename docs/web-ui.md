@@ -9,7 +9,7 @@ Web-клиент больше не использует browser-native Basic Aut
 - пароль не сохраняется в `localStorage`;
 - `SameSite=Strict` включён всегда;
 - `Secure` определяется автоматически по `X-Forwarded-Proto`/`Forwarded` либо задаётся явно;
-- изменение web password инвалидирует старые session cookies, потому что ключ подписи производен от текущего credential;
+- изменение web password инвалидирует старые session cookies, потому что ключ подписи производен от текущего credential; cookie пользователя из `/server` так же привязана к его паролю;
 - `Выйти` очищает cookie, auth-sensitive cache и отзывает текущий token на время жизни server process.
 
 Переключатель `Запомнить вход` сохраняет только пользовательское предпочтение и имя пользователя в localStorage. Долгоживущая cookie по умолчанию действует 30 дней; обычная session cookie имеет серверный TTL 24 часа и не получает `Max-Age`.
