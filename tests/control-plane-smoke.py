@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 os.environ.setdefault("OPENCODE_SERVER_PASSWORD", "test")
@@ -190,6 +191,14 @@ def main() -> None:
         audit_path = root / "state" / "permission-audit.jsonl"
         event = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
         assert "do-not-store" not in json.dumps(event), event
+
+        # A worker thread that died is started again; automatic answers depend on it.
+        features, runs = server_control.features, []
+        with patch.object(features, "WORKER_THREAD", None), patch.object(features, "_worker", lambda: runs.append(1)):
+            for expected in (1, 2):
+                features._ensure_worker()
+                features.WORKER_THREAD.join(5)
+                assert len(runs) == expected, "a dead worker stays dead until the next restart"
 
     print("Control-plane smoke passed: R0-R2 automation + project overrides + hard R3/R4 boundary + git metadata R4 + idle scan backoff")
 

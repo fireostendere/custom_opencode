@@ -404,16 +404,6 @@ class MonitorAndMaintenanceTests(unittest.TestCase):
             worker.join(15)
         self.assertEqual(self.store.get_task(inflight["id"])["state"], "recovering")
 
-    def test_dead_worker_is_started_again(self):
-        import server_features as features
-
-        runs = []
-        with patch.object(features, "WORKER_THREAD", None), patch.object(features, "_worker", lambda: runs.append(1)):
-            for expected in (1, 2):
-                features._ensure_worker()
-                features.WORKER_THREAD.join(5)
-                self.assertEqual(len(runs), expected)
-
     def test_v3_maintenance_is_durable_and_lease_scoped(self):
         import runtime_v3
         import runtime_v3_ext
