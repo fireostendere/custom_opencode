@@ -31,6 +31,10 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert preview.startswith("Удалить 7 объектов"), preview
     assert "build/" in preview, preview
+    compound = runtime_completion.permission_preview(
+        {"action": "shell", "resources": ["rm -rf build", "git push --force"]}, str(project)
+    )
+    assert "rm -rf build" in compound and "git push --force" in compound, compound
     write_preview = runtime_completion.permission_preview(
         {"action": "write", "resources": ["build/a", "build/b"]}, str(project)
     )

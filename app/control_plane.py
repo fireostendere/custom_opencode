@@ -47,6 +47,8 @@ GIT_METADATA_NAME_RE = re.compile(
 # `$` covers $VAR, ${VAR}, $(cmd) and $'…' quoting; braces cover {a,b} expansion.
 # Both are expanded by the shell after this classifier sees the literal text.
 SHELL_META_RE = re.compile(r"[;&|><`\n${}]")
+# Everything the shell takes literally: what is left can still expand to files.
+SHELL_QUOTED_RE = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.", re.DOTALL)
 SECRET_ASSIGNMENT_RE = re.compile(
     r"(?i)\b(token|api[_-]?key|password|secret|authorization)\s*=\s*([^\s,;]+)"
 )
@@ -145,10 +147,9 @@ def _shell_command(request: dict[str, Any]) -> str:
             value = metadata.get(key)
             if isinstance(value, str) and value.strip():
                 return value.strip()
-    for value in _resource_strings(request):
-        if value.strip():
-            return value.strip()
-    return ""
+    # The engine sends `a && b` as one resource per command. Joined, they stay
+    # compound syntax; rating only the first one auto-approved the rest.
+    return "\n".join(value.strip() for value in _resource_strings(request) if value.strip())
 
 
 def _unsafe_path_argument(argv: list[str], workspace: str | None) -> str | None:
@@ -178,6 +179,8 @@ def _shell_risk(command: str, preset: str, workspace: str | None) -> tuple[str, 
         return "R4", False, "shell command references a sensitive path"
     if SHELL_META_RE.search(command):
         return "R3", False, "compound shell syntax requires confirmation"
+    if re.search(r"[*?\[]", SHELL_QUOTED_RE.sub("", command)):
+        return "R3", False, "an unquoted glob can expand to a sensitive file"
     try:
         argv = shlex.split(command, posix=True)
     except ValueError:

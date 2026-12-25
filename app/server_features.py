@@ -489,7 +489,9 @@ def _rule_matches(rule: dict[str, str], request: dict[str, Any]) -> bool:
         return False
     resources = _permission_resources(request) or ["*"]
     pattern = rule.get("resource") or "*"
-    return any(fnmatch.fnmatchcase(resource, pattern) for resource in resources)
+    # One listed resource is enough to deny or ask; an allow must cover them all.
+    match = all if rule.get("effect") == "allow" else any
+    return match(fnmatch.fnmatchcase(resource, pattern) for resource in resources)
 
 
 def _apply_permission_policies() -> None:
