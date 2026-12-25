@@ -368,6 +368,21 @@ class LedgerTests(unittest.TestCase):
         self.assertFalse(result["granted"])
         self.assertEqual(result["state"], "expired")
 
+    def test_expired_pending_form_is_deleted_remotely(self):
+        from execution_ledger import APPROVAL_TTL_MS
+        calls = []
+        class Forms:
+            def _data(self, value): return (value or {}).get("data", value)
+            def _backend_request_json(self, method, path, payload=None, timeout=10):
+                calls.append((method, path))
+                if method == "DELETE": return None  # 204
+                return {"data": {"id": payload["id"], "sessionID": "root"}} if method == "POST" else form_row(path, {"status": "pending"})
+        with patch("execution_ledger.now_ms", return_value=1000):
+            form_id = self.ledger.extension_request(Forms(), "root", "slow-human")["formID"]
+        with patch("execution_ledger.now_ms", return_value=1000 + APPROVAL_TTL_MS + 1):
+            self.assertEqual(self.ledger.extension_check(Forms(), "root", "slow-human")["state"], "expired")
+        self.assertEqual(calls[-1], ("DELETE", f"/api/session/root/form/{form_id}"))
+
     def test_child_cannot_grant_stale_parent_root(self):
         self.bind("child")
         self.ledger.bind(session_id="root", turn_id="turn2", parent_id=None, directory=self.tmp.name, model_ref="provider/model")
