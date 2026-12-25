@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib"
 
 // Exercise production hooks without cloud/model calls or a real router. Each
 // import gets a fresh module-level configuration, like a separate plugin host.
@@ -88,6 +89,35 @@ try {
     const cooldown = requestEvent()
     await hooks["http.request"](cooldown)
     assert.equal((await cooldown.request.json()).service_tier, undefined)
+  })
+
+  await test("A ChatGPT sign-in's zstd bodies are shaped and replayed in zstd", async () => {
+    const compressed = body => {
+      const event = requestEvent({}, body)
+      event.request = new Request(event.request, {
+        headers: { "Content-Type": "application/json", "Content-Encoding": "zstd" },
+        body: zstdCompressSync(Buffer.from(JSON.stringify({ model: "gpt-6-luna", input: [{ role: "user", content: "I search the room" }], ...body }))),
+      })
+      return event
+    }
+    const wire = async request => {
+      assert.equal(request.headers.get("content-encoding"), "zstd")
+      return JSON.parse(zstdDecompressSync(Buffer.from(await request.clone().arrayBuffer())).toString("utf8"))
+    }
+    const tier = await hooksFor("dnd-fast-tier")
+    const event = compressed()
+    await tier["http.request"](event)
+    assert.equal((await wire(event.request)).service_tier, "priority")
+    let replay
+    globalThis.fetch = async request => { replay = request; return new Response("narrator recovered") }
+    event.response = new Response("unsupported service_tier", { status: 400 })
+    await tier["http.response"](event)
+    assert.equal(await event.response.text(), "narrator recovered")
+    assert.deepEqual(await wire(replay), { model: "gpt-6-luna", input: [{ role: "user", content: "I search the room" }] })
+    globalThis.fetch = async () => routeReply("SOL_XHIGH")
+    const routed = compressed()
+    await (await hooksFor("dnd-super-orchestrator"))["http.request"](routed)
+    assert.equal((await wire(routed.request)).model, "gpt-6.2-sol")
   })
 
   await test("Fast-tier fallback retains legacy response events and does not retry unrelated errors", async () => {

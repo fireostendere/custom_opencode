@@ -1,8 +1,12 @@
 import { isHardwareLane } from "./hardware-core.js"
 
 const VALID = new Set(["bare", "lite", "normal", "full"])
-const managed = new Map()
-const sessions = new Map()
+// config-manager and /contextclass write these, other plugins read them. The engine
+// evaluates this module anew for every plugin, so only globalThis is shared.
+const { managed, sessions } = (globalThis[Symbol.for("custom-opencode.context-policy")] ??= {
+  managed: new Map(),
+  sessions: new Map(),
+})
 let overrideRaw = null
 let overrides = {}
 

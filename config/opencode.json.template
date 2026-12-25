@@ -87,6 +87,9 @@
       }
     },
     "openai": {
+      "settings": {
+        "transport": "http"
+      },
       "models": {
         "gpt-6.2-sol-orchestrated": {
           "modelID": "gpt-6.2-sol",

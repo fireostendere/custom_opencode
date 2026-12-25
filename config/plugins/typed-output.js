@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { startEvents } from "../events.js"
-import { createPendingProviderRequests, FALLBACK_RESET_EVENTS, providerErrorDetail } from "./tui/lib/pending-provider-requests.js"
+import { createPendingProviderRequests, FALLBACK_RESET_EVENTS, providerErrorDetail, providerInit, readProviderBody } from "./tui/lib/pending-provider-requests.js"
 
 // Typed (JEV-style) agent traffic: machine-to-machine replies are JSON, prose
 // stays only where a person reads it. OpenCode V2 sends Responses tools with
@@ -140,16 +140,14 @@ export default {
       if (!registry.agents?.[event.agent]) return
       let body
       try {
-        body = await event.request.clone().json()
+        body = await readProviderBody(event.request)
       } catch {
         return
       }
       const shaped = shapeBody(body, event, registry, rejectedModels())
       if (shaped === body) return
-      const headers = new Headers(event.request.headers)
-      headers.delete("content-length")
       const original = event.request
-      const request = new Request(original, { headers, body: JSON.stringify(shaped) })
+      const request = new Request(original, providerInit(original, JSON.stringify(shaped)))
       if (pending.add({ ...event, request }, JSON.stringify(body), { model: body.model }, [original])) event.request = request
     }))
 
@@ -163,9 +161,7 @@ export default {
         const detail = await providerErrorDetail(event.response, sent.signal)
         if (!sent.body || !FORMAT_ERROR.test(detail)) return
         if (typeof sent.model === "string") rememberRejection(sent.model)
-        const headers = new Headers(event.request.headers)
-        headers.delete("content-length")
-        const response = await fetch(new Request(event.request, { headers, body: sent.body,
+        const response = await fetch(new Request(event.request, { ...providerInit(event.request, sent.body),
           signal: AbortSignal.any([event.request.signal, sent.signal]) }))
         if (!sent.signal.aborted) event.response = response
         else void response.body?.cancel().catch(() => {})

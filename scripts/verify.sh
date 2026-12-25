@@ -515,6 +515,9 @@ if compat.get("modelID") != "qwen3.8-max": bad.append("legacy qwen3.8-max-previe
 special = models_map.get("qwen3.8-orchestrated", {})
 if special.get("modelID") != "qwen3.8-max": bad.append("orchestrated Qwen catalog alias must map to qwen3.8-max")
 if special.get("name") != "Qwen3.8 Max · Orchestrated": bad.append("orchestrated Qwen catalog alias has unexpected label")
+# V2 defaults OpenAI to WebSocket, which bypasses every http.request/http.response hook.
+if (providers.get("openai", {}).get("settings") or {}).get("transport") != "http":
+    bad.append("OpenAI must keep transport=http: budget, D&D tier, Hardware routing and typed output live in HTTP hooks")
 sol_special = providers.get("openai", {}).get("models", {}).get("gpt-6.2-sol-orchestrated", {}) if isinstance(providers.get("openai"), dict) else {}
 if sol_special.get("modelID") != "gpt-6.2-sol": bad.append("orchestrated SOL catalog alias must map to gpt-6.2-sol")
 if sol_special.get("name") != "GPT-6.2 Sol · Orchestrated": bad.append("orchestrated SOL catalog alias has unexpected label")

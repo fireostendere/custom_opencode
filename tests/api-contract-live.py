@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Our own /api calls against the pinned OpenCode V2; no model is called.
+"""Our own /api calls and plugins against the pinned OpenCode V2; no paid model is called.
 
 Fixture backends accept any request body, so a renamed field (permission
 `reply` -> `decision`, fork `boundary` -> `before`) stayed broken behind green
 tests. Here the client's and the server's real functions talk to a real engine
-and every refused request is a failure.
+and every refused request is a failure. The plugins run in that engine too: it
+loads them differently from Node and picks the provider transport itself.
 """
 from __future__ import annotations
 
 import base64
+import gzip
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -18,6 +21,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.request import Request, urlopen
 
@@ -96,6 +100,69 @@ await api.abortSession(id)
 for (const chat of [cut.id, full.id, id]) await api.deleteSession(chat)
 """
 
+# Replaces every provider request after dnd-fast-tier, as the budget guard does.
+REWRITE = """
+import { linkProviderRequest } from './tui/lib/pending-provider-requests.js'
+export default { id: 'fixture.rewrite', async setup(ctx) {
+  await ctx.session.hook('http.request', event => {
+    const headers = new Headers(event.request.headers)
+    headers.set('x-rewritten', '1')
+    event.request = linkProviderRequest(event.request, new Request(event.request, { headers }))
+  })
+} }
+"""
+
+
+class OpenAI(BaseHTTPRequestHandler):
+    """The Responses API on loopback; like some accounts, it refuses the priority tier."""
+
+    seen: list = []
+
+    def log_message(self, *args) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self.seen.append("WebSocket")
+        self.send_error(426)
+
+    def do_POST(self) -> None:
+        assert self.headers["content-encoding"] == "gzip", "a rewritten body must stay compressed"
+        body = json.loads(gzip.decompress(self.rfile.read(int(self.headers["content-length"]))))
+        self.seen.append(body)
+        if body.get("service_tier"):
+            return self.answer(400, "application/json", {"error": {"message": "Unsupported service_tier"}})
+        message = {"type": "message", "id": "m1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "OK", "annotations": []}]}
+        usage = {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}
+        self.answer(200, "text/event-stream", *(
+            {"type": "response.created", "response": {"id": "r1"}},
+            {"type": "response.output_item.added", "output_index": 0, "item": {**message, "content": []}},
+            {"type": "response.output_text.delta", "item_id": "m1", "output_index": 0, "content_index": 0, "delta": "OK"},
+            {"type": "response.output_item.done", "output_index": 0, "item": message},
+            {"type": "response.completed", "response": {"id": "r1", "status": "completed", "usage": usage}},
+        ))
+
+    def answer(self, status: int, kind: str, *events: dict) -> None:
+        self.send_response(status)
+        self.send_header("content-type", kind)
+        self.end_headers()
+        sse = kind == "text/event-stream"
+        self.wfile.write("".join(f"data: {json.dumps(event)}\n\n" if sse else json.dumps(event) for event in events).encode())
+
+
+def install_plugins(config: Path) -> None:
+    """The installer's layout, limited to the plugins that plugin_calls() exercises."""
+    shutil.copy2(ROOT / "config/events.js", config)
+    shutil.copytree(ROOT / "config/prompts", config / "prompts")
+    shutil.copytree(ROOT / "config/plugins/tui/lib", config / "plugins/tui/lib")
+    for name in ("config-manager", "context-lanes", "dnd-fast-tier", "orchestrated-qwen"):
+        shutil.copy2(ROOT / f"config/plugins/{name}.js", config / "plugins")
+    (config / "plugins/z-rewrite.js").write_text(REWRITE)
+    # context-lanes waits a few seconds for missing game skills.
+    for name in ("odm-dm-policy", "yolo-dm", "odm-narrator", "dnd-session"):
+        skill = config / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: fixture\n---\nfixture\n")
+
 
 def main() -> None:
     binary = os.environ.get("OPENCODE2_BIN") or shutil.which("opencode2")
@@ -116,10 +183,17 @@ def main() -> None:
         (project / "dir/#1.txt").write_bytes("".join(changed.get(n, line) for n, line in enumerate(lines)).encode())
         config = home / ".config/opencode"
         config.mkdir(parents=True)
+        install_plugins(config)
+        openai = ThreadingHTTPServer(("127.0.0.1", 0), OpenAI)
+        threading.Thread(target=openai.serve_forever, daemon=True).start()
+        template = json.loads((ROOT / "config/opencode.json.template").read_text().replace("__RAG_DISABLED__", "true"))
+        shipped = template["providers"]["openai"]
         (config / "opencode.json").write_text(json.dumps({
             "permissions": [{"action": "fixture", "resource": "*", "effect": "ask"}],
             # Nothing listens there: a prompt is admitted, the turn itself fails.
-            "providers": {"fixture": {
+            "providers": {"openai": {**shipped, "settings": {
+                **shipped["settings"], "baseURL": f"http://127.0.0.1:{openai.server_port}/v1", "apiKey": "fixture", "encoding": "gzip",
+            }}, "fixture": {
                 "package": "aisdk:@ai-sdk/openai-compatible", "name": "Fixture",
                 "settings": {"baseURL": "http://127.0.0.1:9/v1", "apiKey": "fixture"},
                 "models": {"fixture": {"name": "Fixture", "limit": {"context": 32768, "output": 2048}}},
@@ -145,13 +219,14 @@ def main() -> None:
             web = subprocess.run(["node", "--input-type=module", "-e", WEB], cwd=ROOT, env=env, timeout=120)
             assert web.returncode == 0, "the web client's calls do not match the engine"
             server_calls(env["BASE"], home, project)
+            plugin_calls(project)
         except BaseException:
             print(log.read_text(errors="replace")[-3000:], file=sys.stderr)
             raise
         finally:
             os.killpg(engine.pid, signal.SIGTERM)
             engine.wait(timeout=20)
-    print("API contract passed: web and server requests are accepted by the pinned OpenCode")
+    print("API contract passed: the pinned OpenCode accepts web and server requests and runs the plugins on OpenAI turns")
 
 
 def server_calls(backend: str, home: Path, project: Path) -> None:
@@ -192,6 +267,43 @@ def server_calls(backend: str, home: Path, project: Path) -> None:
 
     assert server.scratch_in_use(str(project)) is True
     assert server.scratch_in_use(str(home / "nobody")) is False
+
+
+def plugin_calls(project: Path) -> None:
+    """What reaches the provider once the installed plugins have run."""
+    import server_features as features
+
+    def turn(model: str) -> list:
+        """One chat turn; returns the provider requests it made."""
+        ref = {"providerID": "openai", "id": model}
+        # A title of our own: the engine must not ask the model for one.
+        session = features._data(call("POST", "/api/session", {"location": {"directory": str(project)}, "title": "Plugins", "model": ref}))
+        before = len(OpenAI.seen)
+        call("POST", f"/api/session/{session['id']}/prompt", {"text": "hello"})
+        deadline = time.monotonic() + 30
+        while True:
+            history = features._data(call("GET", f"/api/session/{session['id']}/context"))
+            reply = next((row for row in history if row["type"] == "assistant" and row["time"].get("completed")), None)
+            if reply:
+                assert "WebSocket" not in OpenAI.seen, "OpenAI turns bypass the HTTP hooks"
+                assert not reply.get("error"), reply["error"]
+                return OpenAI.seen[before:]
+            assert time.monotonic() < deadline, (history, OpenAI.seen[before:])
+            time.sleep(0.1)
+
+    call = features._backend_request_json
+    # The tier is added and, once refused, taken back by a plugin whose request
+    # another plugin has replaced in between.
+    refused, accepted = turn("gpt-6-dnd-edition")
+    assert refused["service_tier"] == "priority" and "service_tier" not in accepted
+    assert {**refused, "service_tier": None} == {**accepted, "service_tier": None}
+
+    # config-manager saves an orchestration, context-lanes puts its prompt on the wire.
+    session = features._data(call("POST", "/api/session", {"location": {"directory": str(project)}}))
+    definition = {"providerID": "openai", "id": "mine", "baseModelID": "gpt-6-luna", "prompt": "ALWAYS VERIFY THE FIXTURE"}
+    call("POST", f"/api/session/{session['id']}/command", {"name": "addorchestration", "text": json.dumps(definition)})
+    (request,) = turn("mine")
+    assert request["model"] == "gpt-6-luna" and definition["prompt"] in json.dumps(request), list(request)
 
 
 if __name__ == "__main__":

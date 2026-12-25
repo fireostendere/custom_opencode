@@ -1,13 +1,41 @@
 import { Buffer } from 'node:buffer'
+import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 
 // A replacement Request inherits an opaque identity, without keeping its source
-// Request/body alive. Sibling HTTP hooks share this weak identity registry.
-const identities = new WeakMap()
+// Request/body alive. Sibling HTTP hooks share this weak identity registry; it
+// is global because the engine evaluates this module anew for every plugin.
+const identities = (globalThis[Symbol.for('custom-opencode.provider-request-identities')] ??= new WeakMap())
+export function providerIdentity(request) {
+  let identity = identities.get(request)
+  if (!identity) { identity = {}; identities.set(request, identity) }
+  return identity
+}
 export function linkProviderRequest(original, replacement) {
-  let identity = identities.get(original)
-  if (!identity) { identity = {}; identities.set(original, identity) }
-  identities.set(replacement, identity)
+  identities.set(replacement, providerIdentity(original))
   return replacement
+}
+
+// A ChatGPT sign-in sends zstd bodies and refuses plain ones over ~1 MiB, so a
+// hook that rewrites the JSON has to send it back in the encoding it came in.
+// shortcut: sync codecs, switch to async zlib if multi-MB bodies stall other sessions.
+const CODECS = new Map([['gzip', [gunzipSync, gzipSync]], ['zstd', [zstdDecompressSync, zstdCompressSync]]])
+function codecOf(request) {
+  const encoding = request.headers.get('content-encoding')?.trim().toLowerCase()
+  if (!encoding || encoding === 'identity') return
+  if (!CODECS.has(encoding)) throw new Error(`Unsupported provider request encoding: ${encoding}`)
+  return CODECS.get(encoding)
+}
+export async function readProviderBody(request) {
+  const codec = codecOf(request)
+  if (!codec) return request.clone().json()
+  return JSON.parse(codec[0](new Uint8Array(await request.clone().arrayBuffer())).toString('utf8'))
+}
+/** Request init that puts other JSON text into the same provider call. */
+export function providerInit(request, text) {
+  const codec = codecOf(request)
+  const headers = new Headers(request.headers)
+  headers.delete('content-length')
+  return { headers, body: codec ? codec[1](Buffer.from(text)) : text }
 }
 
 // Error bodies may arrive slowly, or never finish. Cancel the cloned reader on
