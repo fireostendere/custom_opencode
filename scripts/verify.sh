@@ -327,6 +327,8 @@ for marker in ("OPENCODE_PROJECT_ROOTS", "directory-outside-allowed-roots"):
 for marker in ("knowledge_base.runtime", "/api/mcp", "RAG_SERVER", "_connect_rag", "?{urlencode({'location[directory]': directory})}"):
     if marker not in server_rag_py:
         bad.append(f"RAG lifecycle server capability missing: {marker}")
+if "\nOOMScoreAdjust=" not in service:
+    bad.append("the web unit must leave the default oom_score_adj=200, which gets it killed first")
 if "app/server_rag.py" not in service or "app/server_workflow.py" not in service:
     bad.append("web systemd service must launch the composed workflow/RAG server")
 if 'OPENCODE_LOCAL_PROVIDER || "ollama"' not in local_router_js or "OPENCODE_LOCAL_AUTO_START" not in local_router_js:

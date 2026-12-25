@@ -15,6 +15,10 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # unit restarts, since it lands in this unit's cgroup.
 ExecStartPre=-/usr/bin/env -u OPENCODE_CONFIG_DIR timeout 45s opencode2 service start
 KillMode=process
+# User units get oom_score_adj=200, so earlyoom and the kernel kill this ~20 MB
+# server and the backend it starts before a 2 GB hog. 100 is the user manager's
+# own value, the lowest an unprivileged unit may set.
+OOMScoreAdjust=100
 # glibc creates up to 8 malloc arenas per core for a threaded server; two keep
 # freed request/JSON memory reusable instead of fragmenting RSS (.env may override).
 Environment=MALLOC_ARENA_MAX=2
