@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as temp:
     def external_session_backend(method, target, body=None, timeout=0):
         if method == "GET" and target == "/api/session/ses_external":
             return {"data": fake_session}
-        if method == "POST" and target == "/api/session/ses_external/prompt_async":
+        if method == "POST" and target == "/api/session/ses_external/prompt":
             return {"ok": True, "accepted": True}
         raise AssertionError((method, target, body, timeout))
 
@@ -308,6 +308,12 @@ with tempfile.TemporaryDirectory() as temp:
             ("PATCH", "/api/config"),
             ("PUT", "/api/mcp/kb"),
             ("PUT", "/api/auth/openai"),
+            ("PATCH", "/api/experimental/config"),
+            ("PUT", "/api/experimental/mcp/kb"),
+            ("POST", "/API/Experimental/%6dcp/kb/connect"),
+            ("POST", "/api/credential"),
+            ("DELETE", "/api/credential/cred"),
+            ("POST", "/api/integration/openai/connect/key"),
             ("POST", "/api/provider/openai/oauth/authorize"),
             ("POST", "/client-git-revert.json"),
             ("POST", "/client-project-settings.json"),
