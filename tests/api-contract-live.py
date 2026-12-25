@@ -114,7 +114,10 @@ export default { id: 'fixture.rewrite', async setup(ctx) {
 
 
 class OpenAI(BaseHTTPRequestHandler):
-    """The Responses API on loopback; like some accounts, it refuses the priority tier."""
+    """The Responses API on loopback; like some accounts, it refuses the priority tier.
+
+    It also stands in for Gemini, whose turns only have to be counted.
+    """
 
     seen: list = []
 
@@ -126,6 +129,11 @@ class OpenAI(BaseHTTPRequestHandler):
         self.send_error(426)
 
     def do_POST(self) -> None:
+        if "enerateContent" in self.path:  # Gemini
+            return self.answer(200, "text/event-stream", {
+                "candidates": [{"content": {"role": "model", "parts": [{"text": "OK"}]}, "finishReason": "STOP"}],
+                "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7},
+            })
         assert self.headers["content-encoding"] == "gzip", "a rewritten body must stay compressed"
         body = json.loads(gzip.decompress(self.rfile.read(int(self.headers["content-length"]))))
         self.seen.append(body)
@@ -154,7 +162,7 @@ def install_plugins(config: Path) -> None:
     shutil.copy2(ROOT / "config/events.js", config)
     shutil.copytree(ROOT / "config/prompts", config / "prompts")
     shutil.copytree(ROOT / "config/plugins/tui/lib", config / "plugins/tui/lib")
-    for name in ("config-manager", "context-lanes", "dnd-fast-tier", "orchestrated-qwen"):
+    for name in ("config-manager", "context-lanes", "dnd-fast-tier", "gemini-rate-limit", "orchestrated-qwen"):
         shutil.copy2(ROOT / f"config/plugins/{name}.js", config / "plugins")
     (config / "plugins/z-rewrite.js").write_text(REWRITE)
     # context-lanes waits a few seconds for missing game skills.
@@ -188,12 +196,13 @@ def main() -> None:
         threading.Thread(target=openai.serve_forever, daemon=True).start()
         template = json.loads((ROOT / "config/opencode.json.template").read_text().replace("__RAG_DISABLED__", "true"))
         shipped = template["providers"]["openai"]
+        local = {"baseURL": f"http://127.0.0.1:{openai.server_port}/v1", "apiKey": "fixture"}
         (config / "opencode.json").write_text(json.dumps({
             "permissions": [{"action": "fixture", "resource": "*", "effect": "ask"}],
             # Nothing listens there: a prompt is admitted, the turn itself fails.
-            "providers": {"openai": {**shipped, "settings": {
-                **shipped["settings"], "baseURL": f"http://127.0.0.1:{openai.server_port}/v1", "apiKey": "fixture", "encoding": "gzip",
-            }}, "fixture": {
+            "providers": {"openai": {**shipped, "settings": {**shipped["settings"], **local, "encoding": "gzip"}}, "google": {
+                "package": "@opencode/ai/providers/google", "settings": local, "models": {"gemini": {}},
+            }, "fixture": {
                 "package": "aisdk:@ai-sdk/openai-compatible", "name": "Fixture",
                 "settings": {"baseURL": "http://127.0.0.1:9/v1", "apiKey": "fixture"},
                 "models": {"fixture": {"name": "Fixture", "limit": {"context": 32768, "output": 2048}}},
@@ -219,7 +228,7 @@ def main() -> None:
             web = subprocess.run(["node", "--input-type=module", "-e", WEB], cwd=ROOT, env=env, timeout=120)
             assert web.returncode == 0, "the web client's calls do not match the engine"
             server_calls(env["BASE"], home, project)
-            plugin_calls(project)
+            plugin_calls(home, project)
         except BaseException:
             print(log.read_text(errors="replace")[-3000:], file=sys.stderr)
             raise
@@ -269,13 +278,13 @@ def server_calls(backend: str, home: Path, project: Path) -> None:
     assert server.scratch_in_use(str(home / "nobody")) is False
 
 
-def plugin_calls(project: Path) -> None:
+def plugin_calls(home: Path, project: Path) -> None:
     """What reaches the provider once the installed plugins have run."""
     import server_features as features
 
-    def turn(model: str) -> list:
-        """One chat turn; returns the provider requests it made."""
-        ref = {"providerID": "openai", "id": model}
+    def turn(model: str, provider: str = "openai") -> list:
+        """One chat turn; returns the OpenAI requests it made."""
+        ref = {"providerID": provider, "id": model}
         # A title of our own: the engine must not ask the model for one.
         session = features._data(call("POST", "/api/session", {"location": {"directory": str(project)}, "title": "Plugins", "model": ref}))
         before = len(OpenAI.seen)
@@ -304,6 +313,11 @@ def plugin_calls(project: Path) -> None:
     call("POST", f"/api/session/{session['id']}/command", {"name": "addorchestration", "text": json.dumps(definition)})
     (request,) = turn("mine")
     assert request["model"] == "gpt-6-luna" and definition["prompt"] in json.dumps(request), list(request)
+
+    # The Gemini panel counts the engine's step events.
+    turn("gemini", "google")
+    usage = json.loads((home / ".local/state/custom-opencode/rate-limit.json").read_text())["usage"]
+    assert (usage["requestsToday"], usage["tokensLastMinute"]) == (1, 5), usage
 
 
 if __name__ == "__main__":
