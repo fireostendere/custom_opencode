@@ -540,6 +540,9 @@ for agent_id, agent in agents.items():
     if model_ref_value.startswith("ollama/"):
         bad.append(f"automatic agent must not route to local Ollama: {agent_id}")
 if config.get("default_agent") != "build": bad.append("default_agent must remain build")
+# OpenCode 2.6 raised its default to 2, which would let builder roles spawn nested paid subagents.
+if (config.get("experimental") or {}).get("subagent_depth") != 1:
+    bad.append("experimental.subagent_depth must stay 1: only the primary agent delegates")
 for native_id in ("build", "plan"):
     if native_id in agents:
         bad.append(f"native OpenCode agent must not be overridden: {native_id}")

@@ -2,7 +2,8 @@
   "$schema": "https://opencode.ai/config.json",
   "update": "disable",
   "experimental": {
-    "location_idle_timeout": "15 minutes"
+    "location_idle_timeout": "15 minutes",
+    "subagent_depth": 1
   },
   "watcher": {
     "ignore": [

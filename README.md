@@ -1,6 +1,6 @@
 # custom_opencode
 
-Версия 2.1.0 · [что изменилось](CHANGELOG.md)
+Версия 2.2.0 · [что изменилось](CHANGELOG.md)
 
 Переносимый комплект поверх OpenCode V2: собственный ChatGPT-подобный web/PWA client, Alibaba role routing, серверный Runtime V2/V3 control plane, безопасная работа с проектами, self-test и опциональный инженерный RAG через MCP.
 
@@ -191,7 +191,7 @@ RAG опционален. При `MCP_RAG_ENABLED=0` или отсутствии
 
 ## Ponytail
 
-В комплект включена интеграция [Ponytail](https://github.com/DietrichGebert/ponytail) v5.3.3 с фиксированным reviewed commit `96608e078b2d5ea607c5c3b8b5a54d1c1fba6846`. По умолчанию installer:
+В комплект включена интеграция [Ponytail](https://github.com/DietrichGebert/ponytail) v5.4.0 с фиксированным reviewed commit `4b36f09c2754e7663f93afe1ee8b79b684e59356`. По умолчанию installer:
 
 - клонирует upstream в `$XDG_DATA_HOME/opencode/ponytail` или `~/.local/share/opencode/ponytail`;
 - загружает reviewed instruction builder через native V2 bridge `config/plugins/ponytail-v2.js`; upstream V1 entrypoint не регистрируется в V2;

@@ -30,7 +30,7 @@ ponytail_validate_pin_tree() {
 
 ponytail_provision() {
   local upstream=${PONYTAIL_UPSTREAM_URL:-https://github.com/DietrichGebert/ponytail.git}
-  local pin=${PONYTAIL_PIN_COMMIT:-96608e078b2d5ea607c5c3b8b5a54d1c1fba6846}
+  local pin=${PONYTAIL_PIN_COMMIT:-4b36f09c2754e7663f93afe1ee8b79b684e59356}
   local branch=main
   local data_home=${XDG_DATA_HOME:-$HOME/.local/share}
   local checkout=${PONYTAIL_CHECKOUT_DIR:-$data_home/opencode/ponytail}

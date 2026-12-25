@@ -1,4 +1,4 @@
-# Event types of the pinned OpenCode V2 (@opencode/client 2.3.0, promise/generated/types.ts).
+# Event types of the pinned OpenCode V2 (@opencode/client 2.6.7, promise/generated/types.ts).
 # Plugin subscriptions must name one of these; refresh when the pin moves.
 # Replay-only types (never published live) are left out on purpose: session.message.content.updated.
 agent.updated
@@ -7,7 +7,9 @@ command.updated
 config.updated
 credential.switched
 credential.updated
+experimental.job.updated
 experimental.mcp.event
+experimental.push.updated
 filesystem.changed
 form.cancelled
 form.created
@@ -38,6 +40,9 @@ rpc.internal
 server.connected
 session.agent.selected
 session.archived
+session.asset.added
+session.asset.removed
+session.asset.updated
 session.compaction.delta
 session.compaction.ended
 session.compaction.failed
@@ -80,6 +85,7 @@ session.text.delta
 session.text.ended
 session.text.started
 session.tool.called
+session.tool.durable
 session.tool.failed
 session.tool.input.delta
 session.tool.input.ended
