@@ -913,9 +913,30 @@ def allocate_scratch_directory() -> str:
     raise RuntimeError("Не удалось создать уникальный scratch-каталог")
 
 
-def cleanup_scratch_directory(value: object) -> None:
+SCRATCH_SESSION_NAME_RE = re.compile(r"session-[0-9a-f]{16}")
+
+
+def scratch_session_directory(value: object) -> Path | None:
+    """The folder allocate_scratch_directory() made for a chat, else None.
+
+    A request may name any path: a project kept elsewhere under the root is
+    neither recreated nor deleted together with a chat.
+    """
     candidate = resolve_directory(value)
-    if candidate is None or candidate == SCRATCH_ROOT or SCRATCH_ROOT not in candidate.parents:
+    if candidate is None or candidate.parent != SCRATCH_ROOT or not SCRATCH_SESSION_NAME_RE.fullmatch(candidate.name):
+        return None
+    return candidate
+
+
+def scratch_in_use(directory: str) -> bool:
+    """A fork keeps working in its parent's folder; an unknown answer counts as use."""
+    payload = backend_json("GET", f"/api/session?limit=1&directory={quote(directory, safe='')}")
+    return not isinstance(payload, dict) or payload.get("data") != []
+
+
+def cleanup_scratch_directory(value: object) -> None:
+    candidate = scratch_session_directory(value)
+    if candidate is None:
         return
     try:
         shutil.rmtree(candidate)
@@ -1001,22 +1022,15 @@ def forget_session_directory(session_id: str) -> None:
         _SESSION_DIR_CACHE.pop(session_id, None)
 
 
-SCRATCH_SESSION_NAME_RE = re.compile(r"session-[0-9a-f]{16}")
-
-
 def heal_missing_scratch_directory(value: object) -> None:
     """Recreate a scratch session directory that was removed out-of-band.
 
     The backend resolves the session workspace before serving most session
     endpoints; a missing directory makes those calls fail until the session
-    is deleted. Recreating the empty directory restores access. Only the
-    directories allocate_scratch_directory() creates qualify: a request may
-    name any path, and nothing cleans up arbitrary trees under the root.
+    is deleted. Recreating the empty directory restores access.
     """
-    candidate = resolve_directory(value)
-    if candidate is None or candidate.parent != SCRATCH_ROOT or not SCRATCH_SESSION_NAME_RE.fullmatch(candidate.name):
-        return
-    if candidate.exists():
+    candidate = scratch_session_directory(value)
+    if candidate is None or candidate.exists():
         return
     try:
         candidate.mkdir(parents=True, mode=0o700)
@@ -1755,7 +1769,8 @@ class Handler(BaseHTTPRequestHandler):
                     cleanup_scratch_directory(allocated_scratch)
                     allocated_scratch = None
             if cleanup_after_delete and success:
-                cleanup_scratch_directory(cleanup_after_delete)
+                if not scratch_in_use(cleanup_after_delete):
+                    cleanup_scratch_directory(cleanup_after_delete)
                 delete_match = SESSION_ANY_RE.match(parsed.path)
                 if delete_match:
                     forget_session_directory(delete_match.group(1))
