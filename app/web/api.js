@@ -234,12 +234,16 @@ export async function renameSession(sessionID, title) {
 }
 
 export async function forkSession(sessionID, messageID) {
-  // Engine ForkRequestBoundary contract: {type:"before",messageID} | {type:"through"}.
-  // An empty body is rejected with 400 Missing key ["boundary"] by the pinned engine.
-  const boundary = messageID ? { type: 'before', messageID } : { type: 'through' }
+  // The engine ignores unknown keys: a misspelled `before` silently copies the whole chat.
   return dataOf(await request(`/api/session/${encodeURIComponent(sessionID)}/fork`, {
-    method: 'POST', body: JSON.stringify({ boundary }),
+    method: 'POST', body: JSON.stringify(messageID ? { before: messageID } : {}),
   }))
+}
+
+export async function replyPermission(sessionID, requestID, decision) {
+  return request(`/api/session/${encodeURIComponent(sessionID)}/permission/${encodeURIComponent(requestID)}/reply`, {
+    method: 'POST', body: JSON.stringify({ decision }),
+  })
 }
 
 export async function deleteSession(sessionID) {
@@ -260,8 +264,11 @@ export async function getFileStatus(directory) {
   } catch { return [] }
 }
 
+// Without `context` the engine sends whole files, so "revert hunk" would revert everything.
 export async function getVcsDiff(directory) {
   const q = locationParams(directory)
+  q.set('mode', 'working')
+  q.set('context', '3')
   try {
     const value = dataOf(await request(`/api/vcs/diff?${q}`))
     return Array.isArray(value) ? value : []
@@ -270,7 +277,7 @@ export async function getVcsDiff(directory) {
 
 export async function getSessionDiff(sessionID) {
   try {
-    const value = dataOf(await request(`/api/session/${encodeURIComponent(sessionID)}/diff`))
+    const value = dataOf(await request(`/api/session/${encodeURIComponent(sessionID)}/diff?context=3`))
     return Array.isArray(value) ? value : []
   } catch { return [] }
 }

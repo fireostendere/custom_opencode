@@ -359,6 +359,7 @@ class Backend(BaseHTTPRequestHandler):
                 FixtureState.queued_prompt_event.set()
             return
         if "/permission/" in path:
+            assert payload.get("decision") in ("once", "always", "reject"), payload
             with FixtureState.lock:
                 FixtureState.permission_pending = False
         if path.startswith("/api/session/ses_fixture/form/") and path.endswith("/reply"):

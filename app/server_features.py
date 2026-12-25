@@ -467,7 +467,7 @@ def _permission_reply(request: dict[str, Any], reply: str) -> None:
     if not sid or not pid:
         return
     sid_q, pid_q = quote(sid, safe=""), quote(pid, safe="")
-    _backend_request_json("POST", f"/api/session/{sid_q}/permission/{pid_q}/reply", {"reply": reply}, timeout=10.0)
+    _backend_request_json("POST", f"/api/session/{sid_q}/permission/{pid_q}/reply", {"decision": reply}, timeout=10.0)
 
 
 def _permission_action(request: dict[str, Any]) -> str:

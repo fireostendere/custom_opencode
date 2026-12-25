@@ -30,6 +30,7 @@ SUITES = [
     ("tool-fabric-contracts", [sys.executable, "tests/tool-fabric-smoke.py", "--contracts-only"]),
     ("core", ["bash", "scripts/verify.sh"]),
     ("native-goal", [sys.executable, "tests/goal-live.py"]),
+    ("api-contract-live", [sys.executable, "tests/api-contract-live.py"]),
     ("runtime-v3", ["bash", "tests/verify-runtime-v3.sh"]),
     ("routing-effort", [sys.executable, "tests/model-routing-effort-smoke.py"]),
     ("install-update-fixtures", ["bash", "tests/install-regression.sh"]),

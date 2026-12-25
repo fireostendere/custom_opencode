@@ -1,5 +1,5 @@
 import { toast } from './toast.js'
-import { dataOf, request } from './api.js'
+import { dataOf, getSessionDiff, getVcsDiff, request } from './api.js'
 import { escapeHtml } from './markdown.js'
 import { createAdaptivePoller, createRefreshCoalescer } from './refresh-coalescer.js'
 import { createDndWatchChip } from './dnd-watch-chip.js'
@@ -1332,13 +1332,8 @@ function diffStats(text) {
 async function loadReview() {
   if (!state.sessionID || !state.directory || !$('gitDialog')?.open) return
   try {
-    let value = dataOf(await request(`/api/session/${encodeURIComponent(state.sessionID)}/diff`))
-    let diffs = Array.isArray(value) ? value : []
-    if (!diffs.length) {
-      const q = workspaceQuery()
-      value = dataOf(await request(`/api/vcs/diff${q ? `?${q}` : ''}`))
-      diffs = Array.isArray(value) ? value : []
-    }
+    let diffs = await getSessionDiff(state.sessionID)
+    if (!diffs.length) diffs = await getVcsDiff(state.directory)
     state.reviewDiffs = diffs.map((diff) => {
       let patch = diff?.patch || diff?.diff || ''
       if (!patch && (Object.prototype.hasOwnProperty.call(diff || {}, 'before') || Object.prototype.hasOwnProperty.call(diff || {}, 'after'))) patch = `--- before\n${diff.before || ''}\n+++ after\n${diff.after || ''}`

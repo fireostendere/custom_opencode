@@ -99,6 +99,7 @@ def permission_response(page: Page, route: Route) -> None:
 
 
 def reply_response(route: Route) -> None:
+    assert json.loads(route.request.post_data)["decision"] in ("once", "always", "reject"), route.request.post_data
     route.fulfill(status=200, content_type="application/json", body='{"ok":true}')
 
 

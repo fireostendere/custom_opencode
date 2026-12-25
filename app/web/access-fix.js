@@ -1,5 +1,5 @@
 import { toast } from './toast.js'
-import { dataOf } from './api.js'
+import { dataOf, replyPermission } from './api.js'
 import { createAdaptivePoller } from './refresh-coalescer.js'
 
 const $ = (id) => document.getElementById(id)
@@ -115,7 +115,7 @@ export function permissionSummaryForRequest(request, limit = 170) {
   const task = firstString(metadata.prompt, metadata.description, request?.prompt, request?.description, recursiveHint(request))
 
   let text = ''
-  if (action === 'shell' || action === 'bash') text = command ? `Запустить команду: ${command}` : `Запустить команду: ${resources[0] || 'команда не указана'}`
+  if (action === 'shell' || action === 'bash') text = `Запустить команду: ${command || resources.join('; ') || 'команда не указана'}`
   else if (['edit','write','patch'].includes(action)) text = `Изменить файл: ${path || 'путь не указан'}`
   else if (action === 'read') text = `Прочитать файл: ${path || 'путь не указан'}`
   else if (action === 'glob') text = `Найти файлы: ${firstString(resources[0], metadata.pattern, request?.pattern, task) || 'шаблон не указан'}`
@@ -275,12 +275,7 @@ async function sendPermissionReply(requestRow, reply) {
   const sid = permissionSessionID(requestRow)
   const pid = permissionID(requestRow)
   if (!sid || !pid) throw new Error('permission id is missing')
-  const sidQ = encodeURIComponent(sid)
-  const pidQ = encodeURIComponent(pid)
-  return request(`/api/session/${sidQ}/permission/${pidQ}/reply`, {
-    method:'POST',
-    body:JSON.stringify({ reply }),
-  })
+  return replyPermission(sid, pid, reply)
 }
 
 async function handlePermissionAction(button, event) {
