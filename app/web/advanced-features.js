@@ -1307,7 +1307,8 @@ function patchPath(diff, patch) {
   return match ? match[1].trim() : 'diff'
 }
 function splitHunks(patch, path) {
-  const lines = String(patch || '').replace(/\r\n/g, '\n').split('\n')
+  // git compares context byte by byte: keep \r, and the final newline is not a line.
+  const lines = String(patch || '').replace(/\n$/, '').split('\n')
   const header = lines.filter((line) => line.startsWith('--- ') || line.startsWith('+++ ')).slice(-2)
   const hunks = []
   let current = null

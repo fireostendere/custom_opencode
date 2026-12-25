@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from uuid import uuid4
 
 import control_plane
+from repo_services import run_git
 import server as base
 import server_projects as baseplus
 
@@ -590,15 +591,7 @@ def _git_path(directory: str, relative: str) -> tuple[Path, str, str]:
 def _run_git(root: Path, args: list[str], input_text: str | None = None, *,
              literal: bool = False) -> subprocess.CompletedProcess[str]:
     # --literal-pathspecs: a path such as "*" must never match other files.
-    return subprocess.run(
-        ["git", *(["--literal-pathspecs"] if literal else []), "-C", str(root), *args],
-        input=input_text,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=12.0,
-        check=False,
-    )
+    return run_git(root, [*(["--literal-pathspecs"] if literal else []), *args], input_text, 12.0)
 
 
 def _git_tracked(root: Path, pathspec: str) -> bool:

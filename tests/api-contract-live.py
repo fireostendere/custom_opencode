@@ -27,9 +27,12 @@ AUTH = "Basic " + base64.b64encode(f"opencode:{PASSWORD}".encode()).decode()
 
 WEB = """
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
 import * as api from './app/web/api.js'
 
-const { BASE, AUTH, PROJECT } = process.env
+const { BASE, AUTH, PROJECT, HUNK } = process.env
+// The panel module needs a page; its splitter is a pure function.
+const splitHunks = new Function(/^function splitHunks[^]*?^}/m.exec(readFileSync('app/web/advanced-features.js', 'utf8'))[0] + '\\nreturn splitHunks')()
 const refused = []
 const engine = globalThis.fetch
 globalThis.fetch = async (path, options = {}) => {
@@ -74,7 +77,9 @@ assert.deepEqual((await api.getFileStatus(PROJECT)).map((row) => row.file), ['di
 const [diff, ...others] = await api.getVcsDiff(PROJECT)
 assert.equal(others.length, 0)
 assert.equal(diff.file, 'dir/#1.txt')
-assert.equal(diff.patch.match(/^@@/gm).length, 2, 'two distant edits are two hunks:\\n' + diff.patch)
+const hunks = splitHunks(diff.patch, diff.file)
+assert.equal(hunks.length, 2, 'two distant edits are two hunks:\\n' + diff.patch)
+writeFileSync(HUNK, hunks[1].raw) // reverted by server_calls()
 await api.getSessionDiff(id)
 assert.equal(await api.getFileContent(PROJECT, 'dir/a b.json'), '{"content":1}\\n')
 
@@ -100,14 +105,15 @@ def main() -> None:
         project = home / "project"
         (project / "dir").mkdir(parents=True)
         (project / "dir/a b.json").write_text('{"content":1}\n')
-        lines = [f"line {number}\n" for number in range(40)]
-        (project / "dir/#1.txt").write_text("".join(lines))
+        lines = [f"line {number}\r\n" for number in range(40)]
+        (project / "dir/#1.txt").write_bytes("".join(lines).encode())
         git = ["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
         subprocess.run([*git, "init", "-qb", "main"], check=True)
+        subprocess.run([*git, "config", "core.autocrlf", "false"], check=True)
         subprocess.run([*git, "add", "."], check=True)
         subprocess.run([*git, "commit", "-qm", "base"], check=True)
-        lines[2] = lines[30] = "changed\n"
-        (project / "dir/#1.txt").write_text("".join(lines))
+        changed = {number: "changed\r\n" for number in (2, 38)}
+        (project / "dir/#1.txt").write_bytes("".join(changed.get(n, line) for n, line in enumerate(lines)).encode())
         config = home / ".config/opencode"
         config.mkdir(parents=True)
         (config / "opencode.json").write_text(json.dumps({
@@ -123,7 +129,7 @@ def main() -> None:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         env = {key: value for key, value in os.environ.items() if not key.startswith(("OPENCODE", "CUSTOM_OPENCODE", "XDG_"))}
-        env.update(HOME=str(home), OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_PASSWORD=PASSWORD, BASE=f"http://127.0.0.1:{port}", AUTH=AUTH, PROJECT=str(project))
+        env.update(HOME=str(home), OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_PASSWORD=PASSWORD, BASE=f"http://127.0.0.1:{port}", AUTH=AUTH, PROJECT=str(project), HUNK=str(home / "hunk.patch"))
         log = home / "engine.log"
         with log.open("wb") as sink:
             engine = subprocess.Popen([binary, "serve", "--port", str(port)], cwd=project, env=env, stdout=sink, stderr=sink, start_new_session=True)
@@ -178,6 +184,12 @@ def server_calls(backend: str, home: Path, project: Path) -> None:
     assert features._status_payload() is not None
     features._send_backend_prompt(sid, "hello", [])
     runtime._interrupt(features, sid)
+    # "Revert hunk" from the panel: the last hunk of a CRLF file.
+    patch = (home / "hunk.patch").read_bytes().decode()
+    features.git_revert({"directory": str(project), "path": "dir/#1.txt", "mode": "hunk", "patch": patch})
+    text = (project / "dir/#1.txt").read_bytes()
+    assert text.count(b"changed\r\n") == 1 and text.endswith(b"line 38\r\nline 39\r\n"), text[-60:]
+
     assert server.scratch_in_use(str(project)) is True
     assert server.scratch_in_use(str(home / "nobody")) is False
 

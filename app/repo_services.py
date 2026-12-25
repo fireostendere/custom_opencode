@@ -105,8 +105,29 @@ def _run(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        errors="replace",
         timeout=timeout,
         check=False,
+    )
+
+
+def run_git(
+    root: Path | str, args: list[str], input_text: str | None = None, timeout: float = 30.0
+) -> subprocess.CompletedProcess[str]:
+    """Git for patches: text mode turns CRLF into LF and refuses other
+    encodings, and a patch altered that way no longer applies."""
+    result = subprocess.run(
+        ["git", "-C", str(root), *args],
+        input=None if input_text is None else input_text.encode("utf-8", "surrogateescape"),
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+    )
+    return subprocess.CompletedProcess(
+        result.args,
+        result.returncode,
+        result.stdout.decode("utf-8", "surrogateescape"),
+        result.stderr.decode("utf-8", "replace"),
     )
 
 

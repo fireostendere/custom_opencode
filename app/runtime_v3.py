@@ -92,6 +92,7 @@ def _run(cwd: Path, argv: list[str], timeout: float = 15.0) -> subprocess.Comple
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        errors="replace",
         timeout=timeout,
         check=False,
     )

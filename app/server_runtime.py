@@ -828,6 +828,7 @@ def _schedule_review(features: Any, task: dict, review: dict, verification: dict
             ],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=10,
             check=False,
         )
