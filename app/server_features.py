@@ -38,7 +38,6 @@ _run_rag_probe = baseplus._run_rag_probe
 
 STATE_LOCK = threading.RLock()
 WORKER_LOCK = threading.Lock()
-WORKER_STARTED = False
 WORKER_STOP = threading.Event()
 WORKER_THREAD: threading.Thread | None = None
 MAX_REQUEST_BYTES = 12 * 1024 * 1024
@@ -533,32 +532,31 @@ def _worker() -> None:
         WORKER_STOP.wait(1.5)
 
 
+def _worker_alive() -> bool:
+    return WORKER_THREAD is not None and WORKER_THREAD.is_alive()
+
+
 def _ensure_worker() -> None:
-    global WORKER_STARTED, WORKER_THREAD
-    if WORKER_STARTED:
+    """Called for every request, so a worker that died is started again."""
+    global WORKER_THREAD
+    if _worker_alive():
         return
     with WORKER_LOCK:
-        if WORKER_STARTED:
+        if _worker_alive():
             return
         WORKER_STOP.clear()
         WORKER_THREAD = threading.Thread(target=_worker, name="custom-opencode-feature-worker", daemon=True)
         WORKER_THREAD.start()
-        WORKER_STARTED = True
 
 
 def _stop_worker(timeout: float = 30.0) -> bool:
     """Stop owned background work before closing/deleting its persistent storage."""
-    global WORKER_STARTED
     with WORKER_LOCK:
         WORKER_STOP.set()
         thread = WORKER_THREAD
     if thread is not None and thread is not threading.current_thread():
         thread.join(timeout=max(0.0, timeout))
-    with WORKER_LOCK:
-        stopped = thread is None or not thread.is_alive()
-        if stopped:
-            WORKER_STARTED = False
-        return stopped
+    return thread is None or not thread.is_alive()
 
 
 def _git_path(directory: str, relative: str) -> tuple[Path, str, str]:
@@ -771,7 +769,7 @@ class Handler(baseplus.Handler):
                     "queue": queue_snapshot(),
                     "projects": len(state.get("projects") or {}),
                     "statePath": str(_state_path()),
-                    "worker": WORKER_STARTED,
+                    "worker": _worker_alive(),
                 })
                 return
             except Exception as exc:

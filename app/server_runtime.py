@@ -1305,19 +1305,22 @@ def worker(features: Any) -> None:
             stop.wait(0.5)
         if stop.is_set():
             return
-        STORE.prune()
-        LAST_PRUNE_AT = time.monotonic()
-        recovered = STORE.recover_inflight()
-        if recovered:
-            STORE.event(kind="runtime.recovery_scan", data={"tasks": recovered})
+        ready = False
         while not stop.is_set():
-            # Non-blocking and first: a slow backend call or a failing step
-            # below must not starve lease-scoped maintenance.
             try:
-                _schedule_maintenance()
-            except Exception:
-                pass
-            try:
+                if not ready:
+                    STORE.prune()
+                    LAST_PRUNE_AT = time.monotonic()
+                    recovered = STORE.recover_inflight()
+                    if recovered:
+                        STORE.event(kind="runtime.recovery_scan", data={"tasks": recovered})
+                    ready = True
+                # Non-blocking and first: a slow backend call or a failing step
+                # below must not starve lease-scoped maintenance.
+                try:
+                    _schedule_maintenance()
+                except Exception:
+                    pass
                 _migrate(features)
                 pending = STORE.has_tasks(states=ACTIVE_STATES | QUEUE_STATES)
                 statuses = features._status_payload() if pending else {}
@@ -1332,10 +1335,13 @@ def worker(features: Any) -> None:
                     STORE.prune()
                     LAST_PRUNE_AT = time.monotonic()
             except Exception as exc:
-                STORE.event(
-                    kind="runtime.worker_error",
-                    data={"error": f"{type(exc).__name__}: {exc}"[:1000]},
-                )
+                try:
+                    STORE.event(
+                        kind="runtime.worker_error",
+                        data={"error": f"{type(exc).__name__}: {exc}"[:1000]},
+                    )
+                except Exception:
+                    pass  # The database itself is failing; the next tick tries again.
             stop.wait(1.5)
         # A graceful handover must not recover a task while our finalizer still
         # owns it. Service managers may kill an unresponsive process explicitly.

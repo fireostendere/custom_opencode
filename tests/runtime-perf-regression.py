@@ -381,6 +381,39 @@ class MonitorAndMaintenanceTests(unittest.TestCase):
         kinds = [e["kind"] for e in self.store.events(limit=2000)]
         self.assertEqual(kinds.count("runtime.backend_unreachable"), 1, kinds)
 
+    def test_worker_survives_a_failing_database(self):
+        inflight = self.store.create_task(session_id="s-run", project_dir=self.tmp.name, text="running")
+        self.store.transition(inflight["id"], "running")
+        stop = threading.Event()
+        features = SimpleNamespace(WORKER_STOP=stop, _status_payload=lambda: None, _apply_permission_policies=lambda: None,
+                                   STATE_LOCK=threading.Lock(), _load_state_unlocked=lambda: {})
+        locked = sqlite3.OperationalError("database is locked")
+        recover = self.store.recover_inflight
+        with patch.object(self.store, "event", side_effect=locked), \
+                patch.object(self.store, "recover_inflight", side_effect=[locked, locked]) as failing:
+            worker = threading.Thread(target=self.runtime.worker, args=(features,), daemon=True)
+            worker.start()
+            deadline = time.monotonic() + 10
+            while failing.call_count < 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(worker.is_alive(), "one failed write ended the queue until the next restart")
+            failing.side_effect = recover
+            while self.store.get_task(inflight["id"])["state"] != "recovering" and time.monotonic() < deadline:
+                time.sleep(0.05)
+            stop.set()
+            worker.join(15)
+        self.assertEqual(self.store.get_task(inflight["id"])["state"], "recovering")
+
+    def test_dead_worker_is_started_again(self):
+        import server_features as features
+
+        runs = []
+        with patch.object(features, "WORKER_THREAD", None), patch.object(features, "_worker", lambda: runs.append(1)):
+            for expected in (1, 2):
+                features._ensure_worker()
+                features.WORKER_THREAD.join(5)
+                self.assertEqual(len(runs), expected)
+
     def test_v3_maintenance_is_durable_and_lease_scoped(self):
         import runtime_v3
         import runtime_v3_ext
